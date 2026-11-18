@@ -1,3 +1,6 @@
+mod directory;
+use crate::transcompile::command::{matches_public_text, shares_query_word};
+use directory::PublicDirectory;
 use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
@@ -38,7 +41,11 @@ pub struct PaletteEntry {
     group_index: Option<usize>,
     action: Option<PublicOperation>,
     action_presentation: Option<crate::transcompile::document::ActionPresentation>,
+    action_evidence: Vec<String>,
+    target_context: Option<String>,
     section: Option<ActionSection>,
+    query_word_suggestion: bool,
+    browse_target: Option<(RuntimeNodeId, BackendLocator)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,6 +56,9 @@ enum ActionSection {
 }
 
 impl PaletteEntry {
+    pub(crate) fn is_query_suggestion(&self) -> bool {
+        self.query_word_suggestion
+    }
     pub(crate) fn section_label(&self) -> Option<&'static str> {
         self.section.map(|section| match section {
             ActionSection::Current => "Current object",
@@ -58,6 +68,12 @@ impl PaletteEntry {
     }
     pub(crate) fn runtime_target(&self) -> Option<(RuntimeNodeId, &BackendLocator)> {
         self.target.as_ref().map(|(id, locator, _)| (*id, locator))
+    }
+
+    pub(crate) fn browse_source(&self) -> Option<(RuntimeNodeId, &BackendLocator)> {
+        self.browse_target
+            .as_ref()
+            .map(|(id, locator)| (*id, locator))
     }
 
     pub fn short_label(&self) -> String {
@@ -82,11 +98,26 @@ impl PaletteEntry {
                 PublicOperation::Value { increase: true } => "Increase value".into(),
                 PublicOperation::Value { increase: false } => "Decrease value".into(),
             });
-        format!("{operation} · {}", self.title)
+        let label = match self
+            .action_presentation
+            .as_ref()
+            .and_then(|presentation| presentation.target_checked_state.as_deref())
+        {
+            Some(state) => format!("{operation} · {state} · {}", self.title),
+            None => format!("{operation} · {}", self.title),
+        };
+        match &self.target_context {
+            Some(context) => format!("{label} · {context}"),
+            None => label,
+        }
     }
 
     pub fn detail_text(&self) -> String {
         let mut text = self.short_label();
+        if !self.action_evidence.is_empty() {
+            text.push_str("\n");
+            text.push_str(&self.action_evidence.join("\n"));
+        }
         if let Some(presentation) = &self.action_presentation {
             text.push_str("\n\n");
             text.push_str(&presentation.detail_text());
@@ -130,6 +161,18 @@ pub(crate) fn detail_lines(text: &str, width: u16) -> Vec<String> {
     crate::transcompile::SceneElement::wrap_display_lines(text, width)
 }
 
+/// An opaque, read-only selection captured from an actually published row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectorySelection {
+    owner: (
+        crate::runtime::RuntimeSessionId,
+        crate::runtime::ApplicationGenerationId,
+        Option<BackendLocator>,
+    ),
+    path: Vec<BackendLocator>,
+    locator: BackendLocator,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandPalette {
     hierarchy: CommandHierarchy,
@@ -142,8 +185,12 @@ pub struct CommandPalette {
     recent: HashMap<RuntimeNodeId, u32>,
     search_all_scopes: bool,
     public_actions: Option<Vec<PaletteEntry>>,
+    directory: Option<PublicDirectory>,
+    directory_path: Vec<BackendLocator>,
+    directory_selection_valid: bool,
     detail_scroll: usize,
     detail_limit: usize,
+    result_range: std::ops::Range<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,8 +218,12 @@ impl CommandPalette {
             recent,
             search_all_scopes: false,
             public_actions: None,
+            directory: None,
+            directory_path: Vec::new(),
+            directory_selection_valid: true,
             detail_scroll: 0,
             detail_limit: 0,
+            result_range: 0..0,
         };
         palette.rebuild();
         palette
@@ -190,8 +241,232 @@ impl CommandPalette {
         &self.entries
     }
 
+    pub(crate) fn directory_preview_labels(&self, index: usize) -> Option<Vec<String>> {
+        if !self.directory_active() {
+            return None;
+        }
+        let (_, locator) = self.entries.get(index)?.browse_source()?;
+        let mut path = self.directory_path.clone();
+        path.push(locator.clone());
+        let directory = self.directory.as_ref()?;
+        if !directory.valid_path(&path) {
+            return None;
+        }
+        Some(
+            directory
+                .entries(&path, self.public_actions.as_ref()?)
+                .iter()
+                .map(PaletteEntry::short_label)
+                .collect(),
+        )
+    }
+
+    pub(crate) fn directory_previews(&self) -> HashMap<usize, Vec<String>> {
+        self.result_range
+            .clone()
+            .filter_map(|i| self.directory_preview_labels(i).map(|p| (i, p)))
+            .collect()
+    }
+
+    pub(crate) fn selected_detail_text(&self) -> Option<String> {
+        let entry = self.entries.get(self.selected)?;
+        Some(detail_with_preview(
+            entry,
+            self.directory_preview_labels(self.selected).as_deref(),
+        ))
+    }
+
+    pub(crate) fn has_word_suggestions(&self) -> bool {
+        self.entries.iter().any(PaletteEntry::is_query_suggestion)
+    }
+
     pub(crate) fn is_public_actions(&self) -> bool {
         self.public_actions.is_some()
+    }
+
+    pub(crate) fn configure_public_directory(
+        &mut self,
+        doc: &crate::transcompile::document::TuiDocument,
+        cache: &crate::semantic::SemanticCache,
+        scopes: &crate::transcompile::InteractionScopes,
+    ) {
+        if let Some(actions) = &self.public_actions {
+            self.directory = Some(PublicDirectory::build(doc, cache, scopes, actions));
+            self.directory_path.clear();
+            self.rebuild();
+        }
+    }
+
+    pub(crate) fn directory_active(&self) -> bool {
+        self.directory.is_some() && self.query.is_empty()
+    }
+
+    pub(crate) fn directory_path_labels(&self) -> Vec<&str> {
+        self.directory
+            .as_ref()
+            .map(|directory| {
+                self.directory_path
+                    .iter()
+                    .filter_map(|locator| {
+                        directory.nodes.get(locator).map(|node| node.title.as_str())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn can_enter_directory(&self) -> bool {
+        self.directory_active()
+            && self.directory_selection_valid
+            && self
+                .entries
+                .get(self.selected)
+                .is_some_and(|entry| entry.browse_target.is_some())
+    }
+
+    pub(crate) fn can_leave_directory(&self) -> bool {
+        self.directory_active() && !self.directory_path.is_empty()
+    }
+
+    pub(crate) fn can_enter_command_group(&self) -> bool {
+        self.directory.is_none()
+            && self.query.is_empty()
+            && self
+                .entries
+                .get(self.selected)
+                .is_some_and(|entry| entry.group_index.is_some())
+    }
+
+    pub(crate) fn enter_command_group(&mut self) -> bool {
+        if !self.can_enter_command_group() {
+            return false;
+        }
+        self.group_path
+            .push(self.entries[self.selected].group_index.unwrap());
+        self.rebuild();
+        true
+    }
+
+    pub(crate) fn can_leave_command_group(&self) -> bool {
+        self.directory.is_none() && self.query.is_empty() && !self.group_path.is_empty()
+    }
+
+    pub(crate) fn leave_command_group(&mut self) -> bool {
+        if !self.can_leave_command_group() {
+            return false;
+        }
+        self.group_path.pop();
+        self.rebuild();
+        true
+    }
+
+    pub(crate) fn directory_selection(&self, index: usize) -> Option<DirectorySelection> {
+        if !self.directory_active() {
+            return None;
+        }
+        let (_, locator) = self.entries.get(index)?.browse_target.as_ref()?;
+        Some(DirectorySelection {
+            owner: self.directory.as_ref()?.owner.clone(),
+            path: self.directory_path.clone(),
+            locator: locator.clone(),
+        })
+    }
+
+    pub(crate) fn enter_published_directory(
+        &mut self,
+        selection: &DirectorySelection,
+    ) -> Result<(), &'static str> {
+        let directory = self
+            .directory
+            .as_ref()
+            .ok_or("Public directory is closed")?;
+        if !self.directory_active()
+            || directory.owner != selection.owner
+            || self.directory_path != selection.path
+            || !directory.valid_path(&selection.path)
+        {
+            return Err("Published directory owner or ancestry changed; observe again");
+        }
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| {
+                entry
+                    .browse_target
+                    .as_ref()
+                    .is_some_and(|(_, locator)| *locator == selection.locator)
+            })
+            .ok_or("Published directory source disappeared or moved; observe again")?;
+        self.selected = index;
+        self.directory_selection_valid = true;
+        self.enter_directory()
+    }
+
+    pub(crate) fn set_result_range(&mut self, range: std::ops::Range<usize>) {
+        self.result_range = range;
+    }
+
+    pub(crate) fn can_page_results(&self, forward: bool) -> bool {
+        self.is_public_actions()
+            && !self.result_range.is_empty()
+            && if forward {
+                self.result_range.end < self.entries.len()
+            } else {
+                self.result_range.start > 0
+            }
+    }
+
+    /// Move by the actual Human result viewport. Details keep their own scroll.
+    pub(crate) fn page_results(&mut self, forward: bool) -> bool {
+        if !self.can_page_results(forward) {
+            return false;
+        }
+        let size = self.result_range.len();
+        self.selected = if forward {
+            (self.result_range.end + size / 2).min(self.entries.len() - 1)
+        } else {
+            let start = self.result_range.start.saturating_sub(size);
+            if start == 0 { 0 } else { start + size / 2 }
+        };
+        self.detail_scroll = 0;
+        self.directory_selection_valid = true;
+        true
+    }
+
+    pub(crate) fn enter_directory(&mut self) -> Result<(), &'static str> {
+        if !self.can_enter_directory() {
+            return Err(
+                "Select a current directory row; GUI operation leaves require explicit execute",
+            );
+        }
+        let (_, locator) = self.entries[self.selected].browse_target.as_ref().unwrap();
+        self.directory_path.push(locator.clone());
+        self.selected = 0;
+        self.detail_scroll = 0;
+        self.navigation_query = None;
+        self.rebuild();
+        Ok(())
+    }
+
+    pub(crate) fn leave_directory(&mut self) -> bool {
+        if !self.can_leave_directory() {
+            return false;
+        }
+        let previous = self.directory_path.pop().unwrap();
+        self.rebuild();
+        self.selected = self
+            .entries
+            .iter()
+            .position(|entry| {
+                entry
+                    .browse_target
+                    .as_ref()
+                    .is_some_and(|(_, locator)| *locator == previous)
+            })
+            .unwrap_or(0);
+        self.directory_selection_valid = true;
+        self.detail_scroll = 0;
+        true
     }
 
     /// Contextual ordering only: retain every operation and its exact binding.
@@ -235,16 +510,29 @@ impl CommandPalette {
     }
 
     pub(crate) fn restore_query_and_exact_selection(&mut self, previous: &Self) {
-        self.set_query(previous.query.clone());
+        self.query = previous.query.clone();
+        self.directory_selection_valid = true;
+        if let (Some(current), Some(old)) = (&self.directory, &previous.directory) {
+            if current.owner == old.owner && current.valid_path(&previous.directory_path) {
+                self.directory_path = previous.directory_path.clone();
+                self.directory_selection_valid = previous.directory_selection_valid;
+            } else {
+                self.directory_path.clear();
+                self.directory_selection_valid = false;
+            }
+        }
         self.navigation_query = previous.navigation_query.clone();
+        self.rebuild();
         if let Some(old) = previous.entries.get(previous.selected) {
             if let Some(index) = self
                 .entries
                 .iter()
-                .position(|entry| entry.target == old.target && entry.action == old.action)
+                .position(|entry| same_entry_source(entry, old))
             {
                 self.selected = index;
                 self.detail_scroll = previous.detail_scroll;
+            } else if self.directory.is_some() && self.query.is_empty() {
+                self.directory_selection_valid = false;
             }
         }
     }
@@ -263,8 +551,10 @@ impl CommandPalette {
         context: Option<String>,
         exact: bool,
     ) {
-        self.set_query(query);
+        self.query = query;
+        self.detail_scroll = 0;
         self.navigation_query = Some((context, exact));
+        self.rebuild();
     }
 
     pub(crate) fn navigation_query(&self) -> Option<(String, Option<String>, bool)> {
@@ -329,6 +619,7 @@ impl CommandPalette {
                 .unwrap_or(self.entries.len() - 1)
         };
         self.detail_scroll = 0;
+        self.directory_selection_valid = true;
     }
 
     pub fn scroll_details(&mut self, delta: i16) {
@@ -355,8 +646,8 @@ impl CommandPalette {
     }
 
     pub fn set_detail_viewport(&mut self, width: u16, height: u16) {
-        self.detail_limit = self.entries.get(self.selected).map_or(0, |entry| {
-            detail_lines(&entry.detail_text(), width)
+        self.detail_limit = self.selected_detail_text().map_or(0, |text| {
+            detail_lines(&text, width)
                 .len()
                 .saturating_sub(usize::from(height))
         });
@@ -394,6 +685,33 @@ impl CommandPalette {
         }
     }
 
+    pub(crate) fn set_target_contexts(&mut self, document: &crate::transcompile::document::TuiDocument) {
+        if let Some(actions) = self.public_actions.as_mut() {
+            for entry in actions {
+                if let Some((id, _)) = entry.runtime_target() {
+                    entry.target_context = document.operation_target_context(id);
+                }
+            }
+            self.rebuild();
+        }
+    }
+
+    pub(crate) fn set_action_evidence(
+        &mut self,
+        evidence: impl Fn(&BackendLocator, &str) -> Vec<String>,
+    ) {
+        if let Some(actions) = self.public_actions.as_mut() {
+            for entry in actions {
+                if let (Some((_, locator, _)), Some(PublicOperation::Action(name))) =
+                    (&entry.target, &entry.action)
+                {
+                    entry.action_evidence = evidence(locator, name);
+                }
+            }
+            self.rebuild();
+        }
+    }
+
     pub fn handle_key(&mut self, event: KeyEvent) -> PaletteOutcome {
         if event.kind == KeyEventKind::Release {
             return PaletteOutcome::Continue;
@@ -406,10 +724,24 @@ impl CommandPalette {
         }
         match event.code {
             KeyCode::PageDown => {
+                if event
+                    .modifiers
+                    .contains(crossterm::event::KeyModifiers::CONTROL)
+                {
+                    self.page_results(true);
+                    return PaletteOutcome::Continue;
+                }
                 self.scroll_details(4);
                 return PaletteOutcome::Continue;
             }
             KeyCode::PageUp => {
+                if event
+                    .modifiers
+                    .contains(crossterm::event::KeyModifiers::CONTROL)
+                {
+                    self.page_results(false);
+                    return PaletteOutcome::Continue;
+                }
                 self.scroll_details(-4);
                 return PaletteOutcome::Continue;
             }
@@ -424,6 +756,9 @@ impl CommandPalette {
                 PaletteOutcome::Continue
             }
             KeyCode::Esc => {
+                if self.query.is_empty() && self.leave_directory() {
+                    return PaletteOutcome::Continue;
+                }
                 if self.query.is_empty() && !self.group_path.is_empty() {
                     self.group_path.pop();
                     self.rebuild();
@@ -436,10 +771,11 @@ impl CommandPalette {
                 let Some(entry) = self.entries.get(self.selected).cloned() else {
                     return PaletteOutcome::Continue;
                 };
-                if let Some(index) = entry.group_index {
-                    self.group_path.push(index);
-                    self.query.clear();
-                    self.rebuild();
+                if entry.browse_target.is_some() {
+                    let _ = self.enter_directory();
+                    return PaletteOutcome::Continue;
+                }
+                if self.enter_command_group() {
                     PaletteOutcome::Continue
                 } else {
                     if let (Some(action), Some((id, locator, _))) =
@@ -455,6 +791,9 @@ impl CommandPalette {
                 }
             }
             KeyCode::Left => {
+                if self.query.is_empty() && self.leave_directory() {
+                    return PaletteOutcome::Continue;
+                }
                 if self.query.is_empty() && self.group_path.pop().is_some() {
                     self.rebuild();
                 }
@@ -469,7 +808,7 @@ impl CommandPalette {
                 PaletteOutcome::Continue
             }
             KeyCode::Backspace => {
-                if self.query.pop().is_none() {
+                if self.query.pop().is_none() && !self.leave_directory() {
                     self.group_path.pop();
                 }
                 self.rebuild();
@@ -501,7 +840,11 @@ impl CommandPalette {
                     group_index: None,
                     action: Some(action),
                     action_presentation: None,
+                    target_context: None,
+                    action_evidence: vec![],
                     section: None,
+                    query_word_suggestion: false,
+                    browse_target: None,
                 })
                 .collect(),
         );
@@ -511,20 +854,35 @@ impl CommandPalette {
 
     fn rebuild(&mut self) {
         if let Some(actions) = &self.public_actions {
+            if let Some(directory) = &self.directory
+                && self.query.is_empty()
+            {
+                self.entries = directory.entries(&self.directory_path, actions);
+                self.selected = self.selected.min(self.entries.len().saturating_sub(1));
+                return;
+            }
             self.entries = actions
                 .iter()
                 .filter(|entry| {
-                    entry
-                        .label
-                        .to_lowercase()
-                        .contains(&self.query.to_lowercase())
-                        || entry
-                            .title
-                            .to_lowercase()
-                            .contains(&self.query.to_lowercase())
+                    matches_public_text(&entry.label, &self.query, false)
+                        || matches_public_text(&entry.title, &self.query, false)
                 })
                 .cloned()
                 .collect();
+            if self.entries.is_empty() && self.can_suggest_words() {
+                self.entries = actions
+                    .iter()
+                    .filter(|entry| {
+                        shares_query_word(&entry.label, &self.query)
+                            || shares_query_word(&entry.title, &self.query)
+                    })
+                    .cloned()
+                    .map(|mut entry| {
+                        entry.query_word_suggestion = true;
+                        entry
+                    })
+                    .collect();
+            }
             self.selected = self.selected.min(self.entries.len().saturating_sub(1));
             return;
         }
@@ -553,11 +911,62 @@ impl CommandPalette {
                     group_index: None,
                     action: None,
                     action_presentation: None,
+                    target_context: None,
+                    action_evidence: vec![],
                     section: None,
+                    query_word_suggestion: false,
+                    browse_target: None,
                 })
                 .collect()
         };
+        if self.entries.is_empty() && self.can_suggest_words() {
+            self.entries = self
+                .hierarchy
+                .search("", self.active_scope, self.search_all_scopes, &self.recent)
+                .into_iter()
+                .filter_map(|ranked| {
+                    let label = format!("{} › {}", ranked.path.join(" › "), ranked.command.label);
+                    shares_query_word(&label, &self.query).then(|| {
+                        let mut entry = command_entry(ranked.command);
+                        entry.label = label;
+                        entry.query_word_suggestion = true;
+                        entry
+                    })
+                })
+                .collect();
+        }
         self.selected = self.selected.min(self.entries.len().saturating_sub(1));
+    }
+
+    fn can_suggest_words(&self) -> bool {
+        !self.query.trim().is_empty()
+            && !self
+                .navigation_query
+                .as_ref()
+                .is_some_and(|(_, exact)| *exact)
+    }
+}
+
+pub(crate) fn detail_with_preview(entry: &PaletteEntry, preview: Option<&[String]>) -> String {
+    let mut text = entry.detail_text();
+    if let Some(labels) = preview {
+        text.push_str(&format!(
+            "\n\nPublic direct entries ({}; read-only preview, not recursive)\n{}",
+            labels.len(),
+            labels.join("\n")
+        ));
+    }
+    text
+}
+
+fn same_entry_source(left: &PaletteEntry, right: &PaletteEntry) -> bool {
+    match (&left.browse_target, &right.browse_target) {
+        (Some((_, a)), Some((_, b))) => a == b,
+        (None, None) => match (&left.target, &right.target) {
+            (Some((_, a, _)), Some((_, b, _))) => a == b && left.action == right.action,
+            _ => left == right,
+        },
+        _ => false,
     }
 }
 
@@ -591,7 +1000,11 @@ fn browse_entries(
                     group_index: Some(index),
                     action: None,
                     action_presentation: None,
+                    target_context: None,
+                    action_evidence: vec![],
                     section: None,
+                    query_word_suggestion: false,
+                    browse_target: None,
                 })
             }
             CommandEntry::Command(command)
@@ -624,13 +1037,165 @@ fn command_entry(command: &SemanticCommand) -> PaletteEntry {
         group_index: None,
         action: None,
         action_presentation: None,
+        target_context: None,
+        action_evidence: vec![],
         section: None,
+        query_word_suggestion: false,
+        browse_target: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_paging_uses_the_human_viewport_without_skipping_or_executing() {
+        let scope = InteractionScopeId(RuntimeNodeId::new(1));
+        let hierarchy = CommandHierarchy {
+            root: CommandGroup {
+                source: RuntimeNodeId::new(1),
+                label: "App".into(),
+                scope,
+                children: vec![],
+            },
+        };
+        let actions = (0..37)
+            .map(|i| {
+                (
+                    RuntimeNodeId::new(i + 2),
+                    BackendLocator::new(":1.70", format!("/{i}")),
+                    format!("Public {i}"),
+                    PublicOperation::Action("click".into()),
+                )
+            })
+            .collect();
+        let mut palette = CommandPalette::public_actions(hierarchy, scope, actions);
+        let area = ratatui::layout::Rect::new(0, 0, 60, 12);
+        let mut covered = std::collections::BTreeSet::new();
+        loop {
+            let range = crate::tui::renderer::palette_result_range(
+                area,
+                palette.entries.len(),
+                palette.selected,
+            );
+            covered.extend(range.clone());
+            palette.set_result_range(range);
+            if !palette.page_results(true) {
+                break;
+            }
+        }
+        assert_eq!(
+            covered.into_iter().collect::<Vec<_>>(),
+            (0..37).collect::<Vec<_>>()
+        );
+        palette.selected = 0;
+        palette.set_result_range(crate::tui::renderer::palette_result_range(area, 37, 0));
+        let mut human = palette.clone();
+        assert_eq!(
+            human.handle_key(KeyEvent::new(
+                KeyCode::PageDown,
+                crossterm::event::KeyModifiers::CONTROL
+            )),
+            PaletteOutcome::Continue
+        );
+        assert!(palette.page_results(true));
+        assert_eq!(human.selected, palette.selected);
+        let before = human.selected;
+        human.handle_key(KeyEvent::from(KeyCode::PageDown));
+        assert_eq!(human.selected, before);
+    }
+
+    #[test]
+    fn shared_search_preserves_exact_queries_and_marks_word_suggestions() {
+        let scope = InteractionScopeId(RuntimeNodeId::new(1));
+        let hierarchy = CommandHierarchy {
+            root: CommandGroup {
+                source: RuntimeNodeId::new(1),
+                label: "Commands".into(),
+                scope,
+                children: vec![],
+            },
+        };
+        let mut palette = CommandPalette::public_actions(
+            hierarchy,
+            scope,
+            vec![
+                (
+                    RuntimeNodeId::new(2),
+                    BackendLocator::new(":1.2", "/wrap"),
+                    "Wrap Lines".into(),
+                    PublicOperation::Action("Press".into()),
+                ),
+                (
+                    RuntimeNodeId::new(3),
+                    BackendLocator::new(":1.2", "/status"),
+                    "Statusbar".into(),
+                    PublicOperation::Action("click".into()),
+                ),
+            ],
+        );
+        palette.set_query("Status Bar".into());
+        assert_eq!(palette.entries().len(), 1);
+        assert_eq!(palette.entries()[0].label, "Statusbar");
+        assert!(!palette.has_word_suggestions());
+        palette.set_query("Word Wrap".into());
+        assert_eq!(palette.entries().len(), 1);
+        assert_eq!(palette.entries()[0].label, "Wrap Lines");
+        assert!(palette.has_word_suggestions());
+        palette.set_navigation_query("Word Wrap".into(), None, true);
+        assert!(palette.entries().is_empty());
+        assert!(!palette.has_word_suggestions());
+        palette.set_navigation_query("Wrap Lines".into(), None, true);
+        assert_eq!(palette.entries().len(), 1);
+        assert!(!palette.has_word_suggestions());
+        assert!(!matches_public_text("Statusbar", "Status Bar", true));
+        assert!(matches_public_text("STATUS\u{a0} BAR", "statusbar", false));
+        assert!(!matches_public_text("Status-bar", "Statusbar", false));
+    }
+
+    #[test]
+    fn command_word_suggestions_keep_scope_and_multiple_bindings() {
+        let scope = InteractionScopeId(RuntimeNodeId::new(1));
+        let other = InteractionScopeId(RuntimeNodeId::new(8));
+        let commands = [
+            (2, scope, "Wrap Lines"),
+            (3, scope, "Wrap Page"),
+            (4, other, "Wrap Hidden"),
+        ]
+        .into_iter()
+        .map(|(id, scope, label)| {
+            CommandEntry::Command(SemanticCommand {
+                source: RuntimeNodeId::new(id),
+                backend_locator: BackendLocator::new(":1.2", format!("/{id}")),
+                label: label.into(),
+                scope,
+                intent: UiIntent::Activate,
+                enabled: true,
+                visible: true,
+                shortcut: None,
+            })
+        })
+        .collect();
+        let hierarchy = CommandHierarchy {
+            root: CommandGroup {
+                source: RuntimeNodeId::new(1),
+                label: "Commands".into(),
+                scope,
+                children: commands,
+            },
+        };
+        let mut palette = CommandPalette::new(hierarchy, scope, HashMap::new());
+        palette.set_query("Word Wrap".into());
+        assert!(palette.has_word_suggestions());
+        assert_eq!(palette.entries().len(), 2);
+        assert!(
+            palette
+                .entries()
+                .iter()
+                .all(|e| e.runtime_target().unwrap().0 != RuntimeNodeId::new(4))
+        );
+    }
 
     #[test]
     fn current_target_ordering_preserves_every_exact_operation() {
@@ -963,6 +1528,13 @@ mod tests {
         };
         let mut palette = CommandPalette::new(hierarchy, scope, HashMap::new());
         assert!(palette.entries()[0].group);
+        let mut agent = palette.clone();
+        assert!(agent.can_enter_command_group());
+        assert!(agent.enter_command_group());
+        assert!(!agent.can_enter_command_group());
+        assert!(agent.can_leave_command_group());
+        assert!(agent.leave_command_group());
+        assert!(agent.can_enter_command_group());
         palette.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(palette.entries()[0].label, "Open");
         palette.handle_key(KeyEvent::from(KeyCode::Char('o')));

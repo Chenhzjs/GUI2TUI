@@ -1,5 +1,10 @@
 # GUI2TUI architecture
 
+For the current partial-TUI Agent loop, client/harness responsibilities and
+independent evaluation boundary, see
+[Agent harness architecture](agent-harness-architecture.md). It distinguishes
+implemented behavior from the proposed public-entry discovery workflow.
+
 Before the pipeline is constructed, the product selects exactly one
 same-host connection environment: the current process's desktop/session
 environment or an existing private GUI2TUI-managed headless descriptor.

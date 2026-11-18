@@ -192,6 +192,10 @@ pub struct ActionPresentation {
     pub target_role: String,
     pub effect_semantics: &'static str,
     pub interpretation_basis: &'static str,
+    /// Adjacent presentation of the exact target's current public state.
+    /// The canonical wire value remains node.checked_state, not action effect.
+    #[serde(skip)]
+    pub target_checked_state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,6 +210,11 @@ impl ActionPresentation {
             "{}\nTarget role: {}\nEffect semantics: {}",
             self.display_label, self.target_role, self.effect_semantics
         );
+        if let Some(state) = &self.target_checked_state {
+            text.push_str(&format!(
+                "\nTarget {state} (public AX; this object, not an action effect)"
+            ));
+        }
         if let Some(description) = &self.provider_description {
             text.push_str(&format!("\nPublic action description: {description}"));
         }
@@ -357,6 +366,26 @@ pub struct TuiDocument {
 }
 
 impl TuiDocument {
+    /// Nearest enclosing public AX area and the target's own Showing readback.
+    pub(crate) fn operation_target_context(&self, target: RuntimeNodeId) -> Option<String> {
+        use SemanticRole::*;
+        let node = self.nodes.get(&target)?;
+        if self.boundary_nodes.contains(&target) || node.text_input_kind == Some(TextInputKind::Password) {
+            return None;
+        }
+        let area = std::iter::successors(node.parent, |id| self.nodes.get(id)?.parent)
+            .map_while(|id| self.nodes.get(&id).filter(|_| !self.boundary_nodes.contains(&id)))
+            .find(|ancestor| matches!(ancestor.role, Toolbar | StatusBar | Menu | MenuBar | Document
+                | Dialog | Search | Main | Section | Article | Sidebar | Footer | Landmark | Form
+                | Navigation | TabList | List | Tree | Table | Window | Application))
+            .map(|ancestor| ancestor.role.to_string())
+            .unwrap_or_else(|| "unknown".into());
+        let (status, showing) = crate::semantic::showing_state_readback(
+            &node.states, &node.truncations, &node.debug.interfaces);
+        let value = showing.map(|v| v.to_string()).unwrap_or_else(|| status.into());
+        Some(format!("AX area={area} · Showing={value}"))
+    }
+
     /// The same source-grounded explanation for Human palettes and Agent export.
     /// An action name on an input does not establish submission/navigation.
     pub fn action_presentation(
@@ -382,6 +411,14 @@ impl TuiDocument {
             || (node.text_input_kind == Some(TextInputKind::Plain)
                 && node.capabilities.contains(&SemanticCapability::EditText));
         let input_activation = input && name.eq_ignore_ascii_case("activate");
+        let (status, checked) =
+            crate::semantic::checked_state_readback(&node.role, &node.states, &node.truncations);
+        // Only definite current values get an inline marker. Unknown states
+        // remain in node.checked_state and never become an unchecked label.
+        let target_checked_state = match (status, checked) {
+            ("known", Some(value)) => Some(format!("checked={value}")),
+            _ => None,
+        };
         Some(ActionPresentation {
             version: "gui2tui.action-semantics.v1",
             display_label: if input_activation { format!("Input action: {name}") }
@@ -389,6 +426,7 @@ impl TuiDocument {
             target_role: node.role.to_string(),
             effect_semantics: "provider_defined",
             interpretation_basis: "public_role_and_action_metadata",
+            target_checked_state,
             provider_description: action.description.clone(),
             provider_keybinding: action.keybinding.clone(),
             note: input_activation.then_some(
@@ -1488,6 +1526,20 @@ pub fn validate_document(
     }
     if doc.metadata_reads != expected_metadata {
         return Err(error("document metadata evidence", input.cache.root_id()));
+    }
+    // Metadata can now come from any public Text source, not just content roots.
+    // Its locator must still bind the read to that exact current source.
+    for (source, read) in &doc.metadata_reads {
+        if let MetadataRead::Known(probe) = read
+            && (probe
+                .locator
+                .as_ref()
+                .is_some_and(|locator| *locator != doc.nodes[source].backend_locator)
+                || (probe.text_default_attributes.is_some()
+                    && (probe.locator.is_none() || !probe.text_interface)))
+        {
+            return Err(error("metadata source binding", *source));
+        }
     }
     let actual_roots: HashSet<_> = doc.content.models().map(|model| model.root).collect();
     if actual_roots != expected_roots || doc.content.models().count() != expected_roots.len() {

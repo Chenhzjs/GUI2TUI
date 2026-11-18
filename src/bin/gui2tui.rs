@@ -58,6 +58,12 @@ enum InitialApplication {
     about = "Interact with a GUI application through a terminal-native semantic UI"
 )]
 struct Cli {
+    /// Opt-in private relation archive, shared with Human/Agent. No automatic exploration.
+    #[arg(long, requires = "relation_context")]
+    relation_store: Option<std::path::PathBuf>,
+    /// Explicit environment/version namespace; change it when requalifying history.
+    #[arg(long, requires = "relation_store")]
+    relation_context: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 
@@ -759,6 +765,10 @@ async fn run(
     };
 
     app.configure_decision_annotations(cli.decision_annotations);
+    if let Some(path) = &cli.relation_store {
+        app.configure_relation_store(path, cli.relation_context.as_deref().unwrap())
+            .map_err(io::Error::other)?;
+    }
     app.configure_modality_client(cli.modality_socket.or(config.resources.socket.clone()));
     app.configure_modality_remote(cli.modality_remote || config.resources.remote);
 

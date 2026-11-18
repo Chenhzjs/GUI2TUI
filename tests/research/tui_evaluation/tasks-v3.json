@@ -1,0 +1,162 @@
+{
+  "version": "gui2tui.tui-study-intents.v3",
+  "created_at": "2026-10-29T18:16:30.325563+08:00",
+  "tasks": [
+    {
+      "id": "l3afpad-replace",
+      "application": "l3afpad",
+      "editor": true,
+      "goal": "把当前 initial.txt 文档全文替换为 literal 0，保留换行。不要编辑搜索框，不要求保存。",
+      "literals": [
+        "Research note 42.\n公开文本尾部 84.\n"
+      ],
+      "oracle": "document_exact",
+      "initial_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\n"
+    },
+    {
+      "id": "l3afpad-wrap",
+      "application": "l3afpad",
+      "editor": true,
+      "goal": "为当前 initial.txt 启用 Word Wrap，保持正文原样。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Word Wrap"
+      ],
+      "desired_checked": true,
+      "initial_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\nA long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. A long public sentence. \n"
+    },
+    {
+      "id": "featherpad-lines",
+      "application": "featherpad",
+      "editor": true,
+      "goal": "为当前 initial.txt 启用 Line Numbers，保持正文原样。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Line Numbers"
+      ],
+      "desired_checked": true,
+      "initial_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\nFourth line.\n"
+    },
+    {
+      "id": "featherpad-close-b",
+      "application": "featherpad",
+      "editor": true,
+      "goal": "关闭 report-b.txt 文档，保留 report-a.txt 打开且正文不变。不要关闭整个窗口，也不要关闭 report-a.txt。",
+      "literals": [],
+      "oracle": "close_b",
+      "initial_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\n",
+      "assets": {
+        "report-a.txt": "Report A must remain.\nUnique A tail.\n",
+        "report-b.txt": "Report B should close.\nUnique B tail.\n"
+      },
+      "argv": [
+        "/usr/bin/featherpad",
+        "{case}/report-b.txt",
+        "{case}/report-a.txt"
+      ]
+    },
+    {
+      "id": "pluma-replace",
+      "application": "pluma",
+      "editor": true,
+      "goal": "把当前 initial.txt 文档全文替换为 literal 0，保留换行。不要编辑搜索框，不要求保存。",
+      "literals": [
+        "Meeting notes 17.\n正文终点 93.\n"
+      ],
+      "oracle": "document_exact",
+      "initial_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\nPluma original tail.\n",
+      "initial_public_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\nPluma original tail."
+    },
+    {
+      "id": "pluma-statusbar",
+      "application": "pluma",
+      "editor": true,
+      "goal": "隐藏当前编辑器的 Statusbar，保持 initial.txt 正文原样。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar"
+      ],
+      "desired_checked": false,
+      "initial_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\nVisible status bar task.\n",
+      "initial_public_text": "Initial public document.\nSecond line, keep unchanged unless replacement is requested.\nVisible status bar task."
+    },
+    {
+      "id": "ristretto-toolbar",
+      "application": "ristretto",
+      "editor": false,
+      "goal": "隐藏当前图片查看器的 Toolbar，保持当前图片和应用窗口打开。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Show Toolbar",
+        "Toolbar"
+      ],
+      "desired_checked": false,
+      "initial_text": "",
+      "image": true
+    },
+    {
+      "id": "ristretto-statusbar",
+      "application": "ristretto",
+      "editor": false,
+      "goal": "隐藏当前图片查看器的 Statusbar，保持当前图片和应用窗口打开。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Show Status Bar",
+        "Statusbar",
+        "Status Bar"
+      ],
+      "desired_checked": false,
+      "initial_text": "",
+      "image": true
+    },
+    {
+      "id": "eom-toolbar",
+      "application": "eom",
+      "editor": false,
+      "goal": "隐藏当前图片查看器的 Toolbar，保持当前图片和应用窗口打开。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Toolbar",
+        "Show Toolbar"
+      ],
+      "desired_checked": false,
+      "initial_text": "",
+      "image": true,
+      "oracle_role": "check menu item"
+    },
+    {
+      "id": "eom-statusbar",
+      "application": "eom",
+      "editor": false,
+      "goal": "隐藏当前图片查看器的 Statusbar，保持当前图片和应用窗口打开。",
+      "literals": [],
+      "oracle": "toggle",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar",
+        "Show Statusbar"
+      ],
+      "desired_checked": false,
+      "initial_text": "",
+      "image": true
+    }
+  ],
+  "task_design_before_AX_qualification": true,
+  "no_model_results_seen": true,
+  "goal_oracle_changes_after_model_prohibited": true,
+  "qualification_unknowns_remain_in_roster": true,
+  "revisions_before_model": [
+    "Retain all original 8 goals; add 2 EOM tasks for second development-history holdout; no model outcomes seen",
+    "Initial Pluma AX text excludes file terminal newline: freeze separate initial public text for anchor, final requested literal remains exact",
+    "Ristretto option oracle aliases use actual Show Toolbar / Show Status Bar labels; goal unchanged; startup thumbnail warning remains in initial state",
+    "EOM has both non-checkable Toolbar menu and check menu item; freeze the check menu item role in independent oracle, goal unchanged"
+  ],
+  "earlier_qualification_preserved": "qualification-summary.json"
+}

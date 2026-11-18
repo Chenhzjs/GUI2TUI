@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a1f015-290b-7b60-b33e-f8f6de300615"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Under-development features enabled: skip_host_skill_discovery. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in /Users/chenhz/.codex/config.toml."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"kind\":\"execute\",\"operation_id\":\"op-120\",\"literal_index\":null}"}}
+{"type":"turn.completed","usage":{"input_tokens":27193,"cached_input_tokens":22656,"cache_write_input_tokens":0,"output_tokens":21,"reasoning_output_tokens":0}}

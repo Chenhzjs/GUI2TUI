@@ -431,6 +431,9 @@ pub struct DocumentProbe {
     pub current_page: Option<i32>,
     pub page_count: Option<i32>,
     pub attributes: std::collections::HashMap<String, String>,
+    /// Public Text defaults, not a complete inventory of per-range attributes.
+    /// None is unread/unexposed/failed; Some(empty) is an authoritative empty read.
+    pub text_default_attributes: Option<Box<std::collections::HashMap<String, String>>>,
     pub character_count: Option<i32>,
     pub hyperlink_count: Option<i32>,
 }
@@ -1960,6 +1963,18 @@ impl AtspiBackend {
                 result.unavailable_fields.push("character_count");
             })
             .ok();
+            result.text_default_attributes = dbus_operation(
+                self.operation_timeout,
+                "read public Text default attributes",
+                &encoded_id,
+                proxy.get_default_attribute_set(),
+            )
+            .await
+            .inspect_err(|_| {
+                result.unavailable_fields.push("text_default_attributes");
+            })
+            .ok()
+            .map(Box::new);
         }
         if interfaces.contains(Interface::Hypertext) {
             let proxy = HypertextProxy::builder(self.connection.connection())

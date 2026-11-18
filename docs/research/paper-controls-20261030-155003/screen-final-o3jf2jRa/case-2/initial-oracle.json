@@ -1,0 +1,19 @@
+{
+  "version": "gui2tui.independent-AX-oracle.v4",
+  "complete": false,
+  "reason": null,
+  "anchor": {
+    "frame_path": "/org/a11y/atspi/accessible/154",
+    "initial_frame_label": "initial-image.png",
+    "option_paths": [
+      "/org/a11y/atspi/accessible/55"
+    ],
+    "initial_checked_paths": [],
+    "surface_role": null,
+    "surface_was_exposed": false
+  },
+  "read_only": true,
+  "source": "independent public AX",
+  "preserved_public_content": true,
+  "proof": "Public Checked truth on declared checkable or positively observed state support"
+}

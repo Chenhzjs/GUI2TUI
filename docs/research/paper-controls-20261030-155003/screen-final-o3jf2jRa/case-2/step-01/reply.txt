@@ -1,0 +1,1 @@
+{"kind":"navigate","action":"find_action","query":"Fullscreen","context":null,"exact":false}

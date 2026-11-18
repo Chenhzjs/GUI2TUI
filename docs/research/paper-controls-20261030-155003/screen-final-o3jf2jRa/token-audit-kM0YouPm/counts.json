@@ -1,0 +1,59 @@
+[
+  {
+    "step": "step-01",
+    "stdin": 2831,
+    "parts": {
+      "prompt": 2199,
+      "history": 0,
+      "other": 151,
+      "refs": 204,
+      "screen": 277
+    },
+    "input": 26437,
+    "cached": 22656,
+    "miss": 3781,
+    "residual": 23606,
+    "prior_stdin": 0,
+    "prior_bytes": 0,
+    "previous_total_minus_hits": null,
+    "sha256": "d599d5b910e49a0f8bd3c1209b9fd992d38f5d0b5767824970b5765b66f58bda"
+  },
+  {
+    "step": "step-02",
+    "stdin": 3858,
+    "parts": {
+      "prompt": 2199,
+      "history": 658,
+      "other": 85,
+      "refs": 455,
+      "screen": 461
+    },
+    "input": 27464,
+    "cached": 22656,
+    "miss": 4808,
+    "residual": 23606,
+    "prior_stdin": 2831,
+    "prior_bytes": 15092,
+    "previous_total_minus_hits": 3781,
+    "sha256": "99ae59006bfec645b65b0d404ae6c2ae7602c93edcdf937070a836231a9f363a"
+  },
+  {
+    "step": "step-03",
+    "stdin": 4617,
+    "parts": {
+      "prompt": 2199,
+      "history": 1680,
+      "other": 95,
+      "refs": 341,
+      "screen": 302
+    },
+    "input": 28223,
+    "cached": 10368,
+    "miss": 17855,
+    "residual": 23606,
+    "prior_stdin": 3858,
+    "prior_bytes": 20798,
+    "previous_total_minus_hits": 17096,
+    "sha256": "6b99465086b468b131727b17c737444d4b2f7fa9bed2bd2e1038745f096ef962"
+  }
+]

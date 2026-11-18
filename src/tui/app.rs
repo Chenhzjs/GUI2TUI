@@ -60,7 +60,8 @@ use super::{
     palette::{CommandPalette, PaletteOutcome},
     region_navigation::RegionNavigator,
     renderer::{
-        ChoiceRender, ContentRender, InlineContentRender, PaletteRender, RenderContext, render,
+        ChoiceRender, ContentRender, InlineContentRender, PaletteRender, RenderContext,
+        render_in_area,
     },
     transition::{
         ConditionRefresh, OperationAuthority, TransitionCondition, TransitionEvaluation,
@@ -120,6 +121,7 @@ pub struct TuiApplication {
     viewport_width: u16,
     hit_map: HitMap,
     status: String,
+    changes: super::changes::Changes,
     application_available: bool,
     backend_available: bool,
     external_text_handler_available: bool,
@@ -128,6 +130,7 @@ pub struct TuiApplication {
     external_text_requested: bool,
     external_text_target: Option<(RuntimeNodeId, BackendLocator, String)>,
     command_palette: Option<CommandPalette>,
+    published_directory: Option<(u64, HashMap<String, super::palette::DirectorySelection>)>,
     choice_overlay: Option<ChoiceOverlay>,
     content: ContentRuntime,
     document: crate::transcompile::document::TuiDocument,
@@ -213,6 +216,7 @@ impl TuiApplication {
         !self.is_available()
             || (self.help_visible.is_none()
                 && !self.runtime_status_visible
+                && !self.changes.visible
                 && self.modality_view.is_none()
                 && self.edit_session.is_none()
                 && self.command_palette.is_none()
@@ -1114,6 +1118,7 @@ impl TuiApplication {
             runtime,
             modality_ticket: None,
             runtime_status_visible: false,
+            changes: super::changes::Changes::default(),
             help_visible: None,
             help_scroll: 0,
             modality_socket: None,
@@ -1162,6 +1167,7 @@ impl TuiApplication {
             external_text_requested: false,
             external_text_target: None,
             command_palette: None,
+            published_directory: None,
             choice_overlay: None,
             content,
             document,
@@ -1170,6 +1176,7 @@ impl TuiApplication {
             content_return: None,
             reader_stale_fallbacks: 0,
         };
+        application.changes.update(&application.document);
         application.reconcile_active_region();
         if let Some(EventDelivery::ResyncRequired { dropped }) =
             application.event_subscription.take_resync()
@@ -1443,6 +1450,7 @@ impl TuiApplication {
             &document.tables,
             &document.virtual_collections,
         );
+        self.changes.update(&document);
         self.document = document;
         self.scopes = scopes;
         Ok(())
@@ -1474,6 +1482,7 @@ impl TuiApplication {
         self.scene_cache_generation = self.cache.generation();
         self.commands = commands;
         self.choices = choices;
+        self.refresh_public_action_palette();
         self.scopes = scopes;
         self.focus.reconcile_identity(
             &self.scene,
@@ -1545,6 +1554,11 @@ impl TuiApplication {
     }
 
     fn render_current_frame(&mut self, frame: &mut Frame<'_>) {
+        if self.changes.visible {
+            self.hit_map = HitMap::default();
+            self.changes.render(frame);
+            return;
+        }
         if let Some(context) = self.help_visible {
             use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
             frame.render_widget(
@@ -1602,6 +1616,13 @@ impl TuiApplication {
             let detail =
                 super::renderer::palette_areas(super::renderer::main_content_area(frame.area()))[4];
             palette.set_detail_viewport(detail.width, detail.height.saturating_sub(1));
+            let results =
+                super::renderer::palette_areas(super::renderer::main_content_area(frame.area()))[3];
+            palette.set_result_range(super::renderer::palette_result_range(
+                results,
+                palette.entries().len(),
+                palette.selected(),
+            ));
         }
         let palette = self.command_palette.as_ref().map(|palette| PaletteRender {
             query: palette.query(),
@@ -1610,6 +1631,10 @@ impl TuiApplication {
             all_scopes: palette.searches_all_scopes(),
             scope_switchable: palette.scope_switchable(),
             detail_scroll: palette.detail_scroll(),
+            directory_previews: palette.directory_previews(),
+            directory_path: palette
+                .directory_active()
+                .then(|| palette.directory_path_labels()),
         });
         let choice = self.choice_overlay.as_ref().map(|overlay| ChoiceRender {
             label: self
@@ -1757,14 +1782,17 @@ impl TuiApplication {
             .layout_analysis
             .as_ref()
             .and_then(|layout| self.inline_content(layout));
-        let regions = render(
+        let status = format!("{} | F8 Changes ({})", self.status, self.changes.count());
+        let content_area = self.changes.content_area(frame.area());
+        let regions = render_in_area(
             frame,
+            content_area,
             RenderContext {
                 scene: &self.scene,
                 interaction_scope: self.scopes.scope(self.scopes.active()),
                 focused: self.focus.current(),
                 scroll_offset: self.viewport.offset,
-                status: &self.status,
+                status: &status,
                 application_available: self.application_available,
                 external_text_handler_available: self.external_text_handler_available,
                 edit_session: self.edit_session.as_ref(),
@@ -1777,6 +1805,7 @@ impl TuiApplication {
             },
         );
         self.hit_map.replace(regions);
+        self.changes.render_inline(frame);
     }
 
     pub async fn handle_intent(&mut self, intent: UiIntent) -> bool {
@@ -1892,6 +1921,19 @@ impl TuiApplication {
         public_action_entries_for_document(&self.document)
     }
 
+    fn refresh_public_action_palette(&mut self) {
+        if self
+            .command_palette
+            .as_ref()
+            .is_some_and(|palette| palette.is_public_actions())
+        {
+            let old = self.command_palette.take().unwrap();
+            let mut fresh = self.public_action_palette();
+            fresh.restore_query_and_exact_selection(&old);
+            self.command_palette = Some(fresh);
+        }
+    }
+
     /// One public-actions palette for Human F3 and experimental TUI tools.
     fn public_action_palette(&self) -> CommandPalette {
         let mut palette = CommandPalette::public_actions(
@@ -1913,8 +1955,12 @@ impl TuiApplication {
             };
             Some(format!("[{role}] {name}"))
         });
+        palette.set_target_contexts(&self.document);
         palette.set_action_presentations(|id, operation| {
             self.document.action_presentation(id, operation)
+        });
+        palette.set_action_evidence(|locator, action| {
+            self.changes.action_evidence(&locator.encode(), action)
         });
         palette.group_public_actions(|id| {
             self.cache
@@ -1939,6 +1985,7 @@ impl TuiApplication {
         {
             palette.prioritize_target(binding.runtime_id, &binding.backend_locator);
         }
+        palette.configure_public_directory(&self.document, &self.cache, &self.scopes);
         palette
     }
 
@@ -1954,6 +2001,45 @@ impl TuiApplication {
                 .contains(crossterm::event::KeyModifiers::CONTROL)
         {
             return true;
+        }
+        if self.changes.visible {
+            if let Some(input) = self.changes.query_input.as_mut() {
+                match key.code {
+                    KeyCode::Esc => self.changes.query_input = None,
+                    KeyCode::Enter => {
+                        let query = input.trim().to_owned();
+                        if !query.is_empty() {
+                            self.changes.find_relations(&query, false);
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        input.pop();
+                    }
+                    KeyCode::Char(c)
+                        if !key
+                            .modifiers
+                            .contains(crossterm::event::KeyModifiers::CONTROL) =>
+                    {
+                        input.push(c)
+                    }
+                    _ => {}
+                }
+                return false;
+            }
+            match key.code {
+                KeyCode::F(3) => {
+                    self.changes.visible = false;
+                    self.command_palette = Some(self.public_action_palette());
+                }
+                KeyCode::Char('/') => self.changes.query_input = Some(String::new()),
+                KeyCode::Esc | KeyCode::F(8) => self.changes.visible = false,
+                KeyCode::Down => self.changes.scroll_by(1),
+                KeyCode::Up => self.changes.scroll_by(-1),
+                KeyCode::PageDown => self.changes.scroll_by(10),
+                KeyCode::PageUp => self.changes.scroll_by(-10),
+                _ => {}
+            }
+            return false;
         }
         if self.help_visible.is_some() {
             match key.code {
@@ -1974,6 +2060,16 @@ impl TuiApplication {
                 .content_view
                 .as_ref()
                 .is_some_and(|view| view.mode == ContentViewMode::Search);
+        if key.code == KeyCode::F(8)
+            && self.edit_session.is_none()
+            && self.modality_view.is_none()
+            && self.choice_overlay.is_none()
+            && !self.runtime_status_visible
+        {
+            self.changes.visible = true;
+            self.changes.scroll = 0;
+            return false;
+        }
         if key.code == KeyCode::F(1) || (key.code == KeyCode::Char('?') && !typing) {
             use super::help::HelpContext as H;
             self.help_visible = Some(if !self.application_available || !self.backend_available {
@@ -2475,6 +2571,7 @@ impl TuiApplication {
         if !self.application_available
             || !self.backend_available
             || self.runtime_status_visible
+            || self.changes.visible
             || self.help_visible.is_some()
         {
             return;
@@ -2494,6 +2591,9 @@ impl TuiApplication {
                 let Some(region) = self.hit_map.hit(x, y) else {
                     return;
                 };
+                if region.interaction == HitInteraction::ReadOnly {
+                    return;
+                }
                 self.focus.set(&self.scene, region.scene_id);
                 self.ensure_focus_visible();
                 match region.interaction {
@@ -2506,7 +2606,7 @@ impl TuiApplication {
                         self.execute_focused(intent).await;
                     }
                     HitInteraction::Unavailable => self.report_unavailable(region.scene_id),
-                    HitInteraction::Focus => {}
+                    HitInteraction::Focus | HitInteraction::ReadOnly => {}
                 }
             }
         }
@@ -4923,6 +5023,7 @@ impl TuiApplication {
                     }
                 };
                 self.cache = next_cache;
+                self.changes.update(&document);
                 self.document = document;
                 crate::transcompile::document::annotations::apply(
                     &mut self.document,
@@ -4951,6 +5052,7 @@ impl TuiApplication {
                 self.scopes = scopes;
                 self.commands = commands;
                 self.choices = choices;
+                self.refresh_public_action_palette();
                 self.recollect_spatial_layout().await;
                 let restore_anchor = (self.scopes.active() != previous_scope)
                     .then(|| self.scope_focus_history.get(&self.scopes.active()).cloned())
@@ -5467,6 +5569,17 @@ impl TuiApplication {
             }
         };
 
+        let graph_action = match self
+            .changes
+            .begin_operation(&locator.encode(), &action.name)
+        {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = self.runtime.complete(&ticket);
+                self.status = format!("Not attempted: relation checkpoint failed: {error}");
+                return false;
+            }
+        };
         let Some(condition) = condition else {
             let result = self
                 .backend
@@ -5481,6 +5594,7 @@ impl TuiApplication {
             }
             return match result {
                 Ok(_) => {
+                    self.changes.finish_operation(graph_action, "accepted");
                     self.full_reload(None).await;
                     self.status =
                         transition_status(TransitionOutcome::Unverifiable, &label, intent);
@@ -5496,6 +5610,7 @@ impl TuiApplication {
                     true
                 }
                 Err(error) => {
+                    self.changes.finish_operation(graph_action, "unknown");
                     let (status, refresh) = operation_error_status(&error);
                     self.status = status;
                     if refresh {
@@ -5542,7 +5657,16 @@ impl TuiApplication {
             invocation_wakeups = result.report.invocation_wakeups,
             "semantic transition observation completed"
         );
+        self.changes.finish_operation(
+            graph_action,
+            if result.invocation_accepted {
+                "accepted"
+            } else {
+                "unknown"
+            },
+        );
         if let Some(error) = result.rejection {
+            self.changes.finish_operation(graph_action, "unknown");
             let (status, refresh) = operation_error_status(&error);
             self.status = status;
             if refresh {
@@ -6278,6 +6402,7 @@ impl TuiApplication {
         self.scopes = scopes;
         self.commands = commands;
         self.choices = choices;
+        self.refresh_public_action_palette();
         self.replan_spatial_layout();
         if self.edit_session.as_ref().is_some_and(|session| {
             self.cache
@@ -6448,6 +6573,7 @@ impl TuiApplication {
         self.scopes = scopes;
         self.commands = commands;
         self.choices = choices;
+        self.refresh_public_action_palette();
         self.replan_spatial_layout();
         self.focus
             .reconcile_identity(&self.scene, previous_runtime, previous_locator.as_ref());
@@ -7305,7 +7431,7 @@ fn document_identity(
 }
 
 /// Human formatting over shared public facts. No scene-derived label source.
-fn public_action_entries_for_document(
+pub(super) fn public_action_entries_for_document(
     document: &crate::transcompile::document::TuiDocument,
 ) -> Vec<(
     RuntimeNodeId,

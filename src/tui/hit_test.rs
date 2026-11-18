@@ -4,6 +4,8 @@ use crate::transcompile::SceneElementId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitInteraction {
+    /// Rendered source provenance only; no focus or activation.
+    ReadOnly,
     Focus,
     Activate,
     Unavailable,

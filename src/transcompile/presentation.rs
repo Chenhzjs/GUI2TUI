@@ -639,6 +639,10 @@ fn node_label(node: &SemanticNode) -> Option<String> {
 }
 
 fn control_label(node: &SemanticNode, region: &SemanticRegion) -> Option<String> {
+    // A group/relation label supplies context, never replaces this control's own name.
+    if let Some(name) = node.name.clone().filter(|name| has_display_text(name)) {
+        return Some(name);
+    }
     // A related label is carried with its source by the common region analyzer.
     if region.source_nodes.len() > 1
         && let Some(label) = region.label.clone().filter(|label| has_display_text(label))
@@ -876,6 +880,63 @@ mod tests {
         assert_eq!(e.label(), "Related operation");
         assert_eq!(e.sources.len(), 2);
         assert_eq!(e.binding.as_ref().unwrap().backend_locator, locator);
+    }
+
+    #[test]
+    fn named_controls_keep_their_names_when_a_shared_related_label_is_present() {
+        use crate::semantic::{
+            BackendRelation, RelationalSemanticGraph, SemanticCache, SemanticRelationKind,
+        };
+        let mut root = node(0, SemanticRole::Window, "Public settings");
+        let first = node(1, SemanticRole::CheckBox, "Remember size");
+        let second = node(2, SemanticRole::CheckBox, "Display details");
+        let group = node(3, SemanticRole::Label, "Shared group");
+        let targets = [
+            first.backend_locator.clone(),
+            second.backend_locator.clone(),
+        ];
+        let label = group.backend_locator.clone();
+        root.children = vec![first, second, group];
+        let mut cache = SemanticCache::from_snapshot(root).unwrap();
+        for locator in &targets {
+            let id = cache
+                .nodes()
+                .find(|n| &n.backend_locator == locator)
+                .unwrap()
+                .runtime_id;
+            cache
+                .set_relations(
+                    id,
+                    vec![BackendRelation {
+                        kind: SemanticRelationKind::LabelledBy,
+                        targets: vec![label.clone()],
+                    }],
+                )
+                .unwrap();
+        }
+        let tree = cache.materialize_tree().unwrap();
+        let analysis = super::super::analyze::analyze_regions_with_graph(
+            &tree,
+            &RelationalSemanticGraph::new(&cache),
+        );
+        let scene = compile_scene(&tree, &analysis);
+        for (locator, name) in targets.iter().zip(["Remember size", "Display details"]) {
+            let element = scene
+                .elements
+                .iter()
+                .find(|e| {
+                    e.binding
+                        .as_ref()
+                        .is_some_and(|b| &b.backend_locator == locator)
+                })
+                .unwrap();
+            assert_eq!(element.label(), name);
+            assert_eq!(element.sources.len(), 2);
+            assert_eq!(
+                element.binding.as_ref().unwrap().semantic_role,
+                SemanticRole::CheckBox
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,22 @@
+{
+  "version": "gui2tui.independent-AX-oracle.v4",
+  "complete": true,
+  "reason": null,
+  "anchor": {
+    "frame_path": "/org/a11y/atspi/accessible/2147483697",
+    "text_path": "/org/a11y/atspi/accessible/2147483674",
+    "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+    "option_paths": [
+      "/org/a11y/atspi/accessible/2147483785"
+    ],
+    "initial_checked_paths": [
+      "/org/a11y/atspi/accessible/2147483785"
+    ],
+    "surface_role": null,
+    "surface_was_exposed": false
+  },
+  "read_only": true,
+  "source": "independent public AX",
+  "preserved_public_content": true,
+  "proof": "Public Checked truth on declared checkable or positively observed state support"
+}

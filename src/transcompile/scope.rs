@@ -110,10 +110,35 @@ impl InteractionScopes {
             let scope = nearest_scope(cache, node.runtime_id, &boundary_ids).unwrap_or(root);
             node_scope.insert(node.runtime_id, scope);
         }
-        let focused = cache
+        // Providers can retain local Focused flags in several windows. Resolve
+        // those flags within the publicly active surface, never by HashMap order.
+        let most_specific = |candidates: &[InteractionScopeId]| {
+            candidates.iter().copied().find(|candidate| {
+                candidates
+                    .iter()
+                    .all(|other| is_descendant_or_same(&scopes, *candidate, *other))
+            })
+        };
+        let active_surfaces: Vec<_> = scopes
+            .values()
+            .filter(|scope| {
+                matches!(
+                    scope.kind,
+                    InteractionScopeKind::Window | InteractionScopeKind::Dialog
+                ) && cache.node(scope.root).is_some_and(|node| {
+                    surface_is_present(&node.states)
+                            && node.states.iter().any(|state| {
+                                matches!(state, SemanticState::Other(value) if value == "active")
+                            })
+                })
+            })
+            .map(|scope| scope.id)
+            .collect();
+        let active_surface = most_specific(&active_surfaces);
+        let focused_scopes: Vec<_> = cache
             .nodes()
-            .find(|node| node.states.contains(&SemanticState::Focused))
-            .and_then(|node| node_scope.get(&node.runtime_id).copied())
+            .filter(|node| node.states.contains(&SemanticState::Focused))
+            .filter_map(|node| node_scope.get(&node.runtime_id).copied())
             .filter(|scope| {
                 scopes.get(scope).is_some_and(|scope| {
                     matches!(
@@ -127,7 +152,12 @@ impl InteractionScopes {
                         .node(scope.root)
                         .is_some_and(|root| surface_is_present(root.states.as_slice()))
                 })
-            });
+            })
+            .filter(|scope| {
+                active_surface.is_none_or(|active| is_descendant_or_same(&scopes, *scope, active))
+            })
+            .collect();
+        let focused = most_specific(&focused_scopes);
         let modal = scopes
             .values()
             .filter(|scope| scope.modal)
@@ -143,18 +173,22 @@ impl InteractionScopes {
             })
             .max_by_key(|scope| scope_depth(&scopes, scope.id))
             .map(|scope| scope.id);
-        let active = modal.or(popup).or(focused).unwrap_or_else(|| {
-            scopes
-                .values()
-                .filter(|scope| {
-                    scope.kind == InteractionScopeKind::Window
-                        && cache
-                            .node(scope.root)
-                            .is_some_and(|root| surface_is_present(root.states.as_slice()))
-                })
-                .min_by_key(|scope| scope.root)
-                .map_or(root, |scope| scope.id)
-        });
+        let active = modal
+            .or(popup)
+            .or(focused)
+            .or(active_surface)
+            .unwrap_or_else(|| {
+                scopes
+                    .values()
+                    .filter(|scope| {
+                        scope.kind == InteractionScopeKind::Window
+                            && cache
+                                .node(scope.root)
+                                .is_some_and(|root| surface_is_present(root.states.as_slice()))
+                    })
+                    .min_by_key(|scope| scope.root)
+                    .map_or(root, |scope| scope.id)
+            });
         if let Some(scope) = scopes.get_mut(&active) {
             scope.active = true;
         }
@@ -211,8 +245,8 @@ impl InteractionScopes {
         });
         node_scope == self.active
             || (permits_shell_ancestor
-                && self.window_family(node_scope).is_some()
-                && self.window_family(node_scope) == self.window_family(self.active))
+                && self.surface_family(node_scope).is_some()
+                && self.surface_family(node_scope) == self.surface_family(self.active))
             || (permits_descendant_scope
                 && is_descendant_or_same(&self.scopes, node_scope, self.active))
             || (permits_shell_ancestor
@@ -223,13 +257,14 @@ impl InteractionScopes {
                 && is_descendant_or_same(&self.scopes, self.active, node_scope))
     }
 
-    fn window_family(&self, mut id: InteractionScopeId) -> Option<InteractionScopeId> {
+    // An outer dialog can own internal windows just as a shell window can.
+    // Modal and popup boundaries below it still terminate family membership.
+    fn surface_family(&self, mut id: InteractionScopeId) -> Option<InteractionScopeId> {
         let mut window = None;
         loop {
             let scope = self.scopes.get(&id)?;
             match scope.kind {
-                InteractionScopeKind::Window => window = Some(id),
-                InteractionScopeKind::Dialog => {}
+                InteractionScopeKind::Window | InteractionScopeKind::Dialog => window = Some(id),
                 InteractionScopeKind::Application => return window,
                 _ => return None,
             }
@@ -415,6 +450,7 @@ mod tests {
     fn modal_scope_blocks_background_and_closing_restores_window_scope() {
         let mut app = node(0, SemanticRole::Application, "App");
         let mut window = node(1, SemanticRole::Window, "Main");
+        window.states.push(SemanticState::Other("active".into()));
         let background = node(2, SemanticRole::Button, "Background");
         let mut dialog = node(3, SemanticRole::Dialog, "Confirm");
         dialog.states.push(SemanticState::Other("modal".to_owned()));
@@ -464,6 +500,80 @@ mod tests {
     }
 
     #[test]
+    fn nested_window_in_dialog_keeps_parent_actions_without_crossing_modal_boundary() {
+        let mut app = node(0, SemanticRole::Application, "App");
+        let mut dialog = node(1, SemanticRole::Dialog, "Chooser");
+        dialog.states.push(SemanticState::Other("active".into()));
+        let mut inner = node(2, SemanticRole::Window, "Collection");
+        inner.states.push(SemanticState::Focused);
+        inner.children.push(node(3, SemanticRole::Button, "Item"));
+        dialog.children = vec![inner, node(4, SemanticRole::Button, "Cancel")];
+        let mut other = node(5, SemanticRole::Window, "Other");
+        other
+            .children
+            .push(node(6, SemanticRole::Button, "Background"));
+        app.children = vec![dialog, other];
+        for modal in [false, true] {
+            let mut snapshot = app.clone();
+            if modal {
+                snapshot.children[0].children[0]
+                    .states
+                    .push(SemanticState::Other("modal".into()));
+            }
+            let cache = SemanticCache::from_snapshot(snapshot).unwrap();
+            let scopes = InteractionScopes::analyze(&cache, &RelationalSemanticGraph::new(&cache));
+            let id = |label: &str| {
+                cache
+                    .nodes()
+                    .find(|n| n.name.as_deref() == Some(label))
+                    .unwrap()
+                    .runtime_id
+            };
+            assert!(scopes.allows_node(id("Item")));
+            assert_eq!(scopes.allows_node(id("Cancel")), !modal);
+            assert!(!scopes.allows_node(id("Background")));
+        }
+    }
+
+    #[test]
+    fn active_dialog_excludes_remembered_focus_in_another_window() {
+        let mut app = node(0, SemanticRole::Application, "App");
+        let mut window = node(1, SemanticRole::Window, "Main");
+        let mut remembered = node(2, SemanticRole::Tab, "Document");
+        remembered.states.push(SemanticState::Focused);
+        window.children.push(remembered);
+        let mut dialog = node(3, SemanticRole::Dialog, "Settings");
+        dialog.states.push(SemanticState::Other("active".into()));
+        dialog
+            .children
+            .push(node(4, SemanticRole::CheckBox, "Option"));
+        app.children = vec![window, dialog];
+        for dialog_has_focus in [false, true] {
+            let mut snapshot = app.clone();
+            if dialog_has_focus {
+                snapshot.children[1].children[0]
+                    .states
+                    .push(SemanticState::Focused);
+            }
+            let cache = SemanticCache::from_snapshot(snapshot).unwrap();
+            let scopes = InteractionScopes::analyze(&cache, &RelationalSemanticGraph::new(&cache));
+            let settings = cache
+                .nodes()
+                .find(|n| n.name.as_deref() == Some("Settings"))
+                .unwrap();
+            let remembered = cache
+                .nodes()
+                .find(|n| n.name.as_deref() == Some("Document"))
+                .unwrap();
+            assert_eq!(
+                scopes.scope(scopes.active()).unwrap().root,
+                settings.runtime_id
+            );
+            assert!(!scopes.allows_node(remembered.runtime_id));
+        }
+    }
+
+    #[test]
     fn modeless_focus_keeps_nested_window_controls_reachable() {
         let mut app = node(0, SemanticRole::Application, "App");
         let mut shell = node(1, SemanticRole::Window, "Shell");
@@ -510,6 +620,7 @@ mod tests {
     fn focused_nested_content_window_keeps_ancestor_shell_controls_available() {
         let mut app = node(0, SemanticRole::Application, "App");
         let mut outer = node(1, SemanticRole::Window, "Shell");
+        outer.states.push(SemanticState::Other("active".into()));
         let toolbar = node(2, SemanticRole::Button, "Address");
         let mut content = node(3, SemanticRole::Window, "Document");
         content.states.push(SemanticState::Focused);

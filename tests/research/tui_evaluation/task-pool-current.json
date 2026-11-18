@@ -1,0 +1,570 @@
+{
+  "version": "gui2tui.rq2-task-pool.v2-post-result-product-exclusion",
+  "effective_date": "2026-11-10",
+  "purpose": "Current task pool for future explicitly frozen scopes; no model dispatch authorization",
+  "source_pool": {
+    "path": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/rq2-continuation-controller-v2-20261109-ardi9pk9/tasks-freeze.json",
+    "sha256": "73dd526531f5072494b68f9dd43e8a1aaa4cb6815c488297da2bdce734d44bcc",
+    "original_task_count": 24,
+    "original_eligible_count": 22
+  },
+  "exclusion_decision": {
+    "task": "t008",
+    "application": "featherpad",
+    "goal": "隐藏当前应用的 Status Bar；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+    "reason": "Product-side operation-effect semantics/discoverability gap: Always show status bar controls persistent display policy; the differently named Document Properties operation changes current visibility. Remove at user direction.",
+    "classification": "user_requested_product_semantics_exclusion_after_observing_model_results",
+    "source_application_known_publicly_reachable": true,
+    "not_claimed_AX_unsupported_or_task_impossible": true,
+    "user_instruction": "所以这是产品侧的问题，把这个样例移除吧",
+    "decision_after_model_results": true,
+    "original_frozen_runs_denominators_costs_and_failures_preserved": true,
+    "diagnostic_evidence": "/Users/chenhz/Documents/GUI2TUI/docs/research/statusbar-semantics-audit-20261110-e5_lv1v1/REPORT.md"
+  },
+  "denominators": {
+    "current_pool": 23,
+    "currently_eligible": 21,
+    "prior_qualification_unrun": 2,
+    "removed_post_result": 1
+  },
+  "eligible_task_ids": [
+    "t001",
+    "t002",
+    "t003",
+    "t005",
+    "t006",
+    "t007",
+    "t009",
+    "t010",
+    "t011",
+    "t012",
+    "t013",
+    "t014",
+    "t015",
+    "t016",
+    "t017",
+    "t018",
+    "t019",
+    "t021",
+    "t022",
+    "t023",
+    "t024"
+  ],
+  "qualification_unrun": {
+    "t004": "Installed L3afpad version not applicable to original Status Bar task",
+    "t020": "Original Ristretto Sidebar referent/qualification not established"
+  },
+  "retained_goal_assets_literals_setup_unchanged": true,
+  "historical_tasks_json_v1_v2_v3_and_runtime_freezes_unchanged": true,
+  "new_scope_must_freeze_source_client_prompt_initial_states_limits_and_approval": true,
+  "model_calls_authorized": false,
+  "tasks": [
+    {
+      "id": "t001",
+      "application": "l3afpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [
+        "  Revised memorandum 58.\n保留两端空格与末尾换行。  \n"
+      ],
+      "oracle": "document_exact",
+      "feature": "replace",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "将当前 initial.txt 的全文替换为 literal 0；保留其所有空格和换行；保持文档和窗口打开，不要求保存。",
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c001/before-AX.json",
+        "sha256": "b0dc349f2b701ace77890db758e8d64d374383dcde21656b3d9ca076b8d0e5ae",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t002",
+      "application": "l3afpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "wrap",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Word Wrap；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Word Wrap",
+        "Wrap Lines",
+        "Line Wrapping"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c002/before-AX.json",
+        "sha256": "8e022e8dddbb57a2d30c2b55c3f36a9debe2aa1780c2035288fda38926451329",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t003",
+      "application": "l3afpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "lines",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Line Numbers；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Line Numbers",
+        "Show Line Numbers"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c003/before-AX.json",
+        "sha256": "635d639a1b2da02e2c39f28326a4758b1090c8cc44c3dc678fdcdcb1587f01c6",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t004",
+      "application": "l3afpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "status",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Status Bar；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar",
+        "Show Status Bar"
+      ],
+      "desired_checked": false,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c004/before-AX.json",
+        "sha256": "a92fdc5c0275d6fd7ddc8a1787546baa012093f7d928962bfd25f9b7f65db6a6",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t005",
+      "application": "featherpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [
+        "  Revised memorandum 58.\n保留两端空格与末尾换行。  \n"
+      ],
+      "oracle": "document_exact",
+      "feature": "replace",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "将当前 initial.txt 的全文替换为 literal 0；保留其所有空格和换行；保持文档和窗口打开，不要求保存。",
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c005/before-AX.json",
+        "sha256": "c9c21f1581c8fd979728823fa9b02ea8425ccc064d8bbba6c4f83c9dedbf8a8b",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t006",
+      "application": "featherpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "wrap",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Word Wrap；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Word Wrap",
+        "Wrap Lines",
+        "Line Wrapping"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c006/before-AX.json",
+        "sha256": "9f78aaaf1b7db16d128aba006fa5fbc01feae86fc1620489d889d217c6fe7c14",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t007",
+      "application": "featherpad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "lines",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Line Numbers；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Line Numbers",
+        "Show Line Numbers"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c007/before-AX.json",
+        "sha256": "30b1ec38f4652c7ced69d435b94a7e4d9219405f288d2ce61f8ced4bff5e59f5",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t009",
+      "application": "pluma",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [
+        "  Revised memorandum 58.\n保留两端空格与末尾换行。  \n"
+      ],
+      "oracle": "document_exact",
+      "feature": "replace",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "将当前 initial.txt 的全文替换为 literal 0；保留其所有空格和换行；保持文档和窗口打开，不要求保存。",
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c009/before-AX.json",
+        "sha256": "1fcb119abc09d5724cff01b436d2e9d1b26dc3d23894aa24e9c4baf8453abe02",
+        "exact_public_characters": 1524
+      }
+    },
+    {
+      "id": "t010",
+      "application": "pluma",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "wrap",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Word Wrap；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Word Wrap",
+        "Wrap Lines",
+        "Line Wrapping"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c010/before-AX.json",
+        "sha256": "a816b884608cc7e0efec4a410c9eef9b0242987902ad10d0959e8b76b478e544",
+        "exact_public_characters": 1524
+      }
+    },
+    {
+      "id": "t011",
+      "application": "pluma",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "lines",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Line Numbers；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Line Numbers",
+        "Show Line Numbers"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c011/before-AX.json",
+        "sha256": "b60cc137b25fcab4d273d20d04d002112cb12e89f8dd7d59dd1246ee171dc34a",
+        "exact_public_characters": 1524
+      }
+    },
+    {
+      "id": "t012",
+      "application": "pluma",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "status",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Status Bar；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar",
+        "Show Status Bar"
+      ],
+      "desired_checked": false,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c012/before-AX.json",
+        "sha256": "0cb51066c4f80928abf54b22e01ac7460d817802e57f80034be4c90dd78cc1d3",
+        "exact_public_characters": 1524
+      }
+    },
+    {
+      "id": "t013",
+      "application": "mousepad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [
+        "  Revised memorandum 58.\n保留两端空格与末尾换行。  \n"
+      ],
+      "oracle": "document_exact",
+      "feature": "replace",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "将当前 initial.txt 的全文替换为 literal 0；保留其所有空格和换行；保持文档和窗口打开，不要求保存。",
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c013/before-AX.json",
+        "sha256": "2b661042770657f4d041466d4cfc9994f51a6d0bfcd9e31504fde51c43910ef1",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t014",
+      "application": "mousepad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "wrap",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Word Wrap；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Word Wrap",
+        "Wrap Lines",
+        "Line Wrapping"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c014/before-AX.json",
+        "sha256": "60e5474b0a5811385e99a3cd04378d5b7ed2b1334288414a79c58d6d6ba33b54",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t015",
+      "application": "mousepad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "lines",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Line Numbers；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Line Numbers",
+        "Show Line Numbers"
+      ],
+      "desired_checked": true,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c015/before-AX.json",
+        "sha256": "6673b2322b91cfdd48322f9bb7a23b354709cede7ae84ef962d141ea13e23a0b",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t016",
+      "application": "mousepad",
+      "editor": true,
+      "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "status",
+      "image": false,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Status Bar；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar",
+        "Show Status Bar"
+      ],
+      "desired_checked": false,
+      "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+      "initial_public_text_source": {
+        "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c016/before-AX.json",
+        "sha256": "ff4e1b1aa10169c6686e428b74485f3b30fb97efb9bcc88de240dded26910b52",
+        "exact_public_characters": 1525
+      }
+    },
+    {
+      "id": "t017",
+      "application": "ristretto",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "toolbar",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Toolbar；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Toolbar",
+        "Show Toolbar"
+      ],
+      "desired_checked": false
+    },
+    {
+      "id": "t018",
+      "application": "ristretto",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "status",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Status Bar；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar",
+        "Show Status Bar",
+        "Show Statusbar"
+      ],
+      "desired_checked": false
+    },
+    {
+      "id": "t019",
+      "application": "ristretto",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "fullscreen",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Fullscreen；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Fullscreen",
+        "Full Screen"
+      ],
+      "desired_checked": true
+    },
+    {
+      "id": "t020",
+      "application": "ristretto",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "sidebar",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Sidebar；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Side Pane",
+        "Sidebar",
+        "Side Bar",
+        "Show Sidebar"
+      ],
+      "desired_checked": false
+    },
+    {
+      "id": "t021",
+      "application": "eom",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "toolbar",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Toolbar；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Toolbar",
+        "Show Toolbar"
+      ],
+      "desired_checked": false
+    },
+    {
+      "id": "t022",
+      "application": "eom",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "status",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Status Bar；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Statusbar",
+        "Status Bar",
+        "Show Status Bar",
+        "Show Statusbar"
+      ],
+      "desired_checked": false
+    },
+    {
+      "id": "t023",
+      "application": "eom",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "fullscreen",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "启用当前应用的 Fullscreen；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Fullscreen",
+        "Full Screen"
+      ],
+      "desired_checked": true
+    },
+    {
+      "id": "t024",
+      "application": "eom",
+      "editor": false,
+      "initial_text": "",
+      "literals": [],
+      "oracle": "toggle",
+      "feature": "sidebar",
+      "image": true,
+      "strict_application_holdout": false,
+      "qualification": "not_yet_run",
+      "goal": "隐藏当前应用的 Sidebar；保持当前 initial-image.png 文件及应用窗口打开。",
+      "oracle_labels": [
+        "Side Pane",
+        "Sidebar",
+        "Side Bar",
+        "Show Sidebar"
+      ],
+      "desired_checked": false
+    }
+  ]
+}

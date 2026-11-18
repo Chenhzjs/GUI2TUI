@@ -10,6 +10,34 @@ use crate::{
 
 use super::scope::{InteractionScopeId, InteractionScopes};
 
+/// Presentation search only. Exact identity-bearing queries retain whitespace.
+pub(crate) fn matches_public_text(value: &str, query: &str, exact: bool) -> bool {
+    let value = value.to_lowercase();
+    let query = query.to_lowercase();
+    if exact {
+        return value == query;
+    }
+    if value.contains(&query) {
+        return true;
+    }
+    let compact_query: String = query.chars().filter(|c| !c.is_whitespace()).collect();
+    !compact_query.is_empty()
+        && value
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .contains(&compact_query)
+}
+
+/// Literal word overlap proposes public rows; it never establishes equivalence.
+pub(crate) fn shares_query_word(value: &str, query: &str) -> bool {
+    let value = value.to_lowercase();
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .any(|word| value.contains(&word.to_lowercase()))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SemanticCommand {
     pub source: RuntimeNodeId,
@@ -341,8 +369,10 @@ fn flatten_ranked<'a>(
                 if !command.visible
                     || (!global && command.scope != scope)
                     || (!query.is_empty()
-                        && !command.label.to_lowercase().contains(query)
-                        && !path.iter().any(|part| part.to_lowercase().contains(query)))
+                        && !matches_public_text(&command.label, query, false)
+                        && !path
+                            .iter()
+                            .any(|part| matches_public_text(part, query, false)))
                 {
                     continue;
                 }

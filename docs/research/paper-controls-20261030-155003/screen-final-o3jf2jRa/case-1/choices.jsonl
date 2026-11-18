@@ -1,0 +1,2 @@
+{"step": 1, "plan": {"kind": "navigate", "action": "find_action", "query": "Word Wrap", "context": null, "exact": false}, "usage": [{"input_tokens": 26773, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 27, "reasoning_output_tokens": 0}]}
+{"step": 2, "plan": {"kind": "done", "reason": "Wrap Lines is already checked in Options. No action was taken, so the document text and open window were preserved."}, "usage": [{"input_tokens": 27684, "cached_input_tokens": 26752, "cache_write_input_tokens": 0, "output_tokens": 35, "reasoning_output_tokens": 0}]}

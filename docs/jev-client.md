@@ -1,5 +1,9 @@
 # 可选 Jev 客户端
 
+当前 Agent 执行链、harness 与 G2T 的职责，以及发现流程的实现边界见
+[Agent harness 架构](agent-harness-architecture.md)。Jev 是现有客户端实现，
+其他 harness 也可通过 G2T 协议接入。
+
 GUI2TUI 是主仓库，`integrations/jev-anything` 是指向
 [Chenhzjs/Jev-Anything](https://github.com/Chenhzjs/Jev-Anything) 的可选 Git
 submodule。Jev 客户端保持独立历史，根仓库固定它的确切提交。普通 Rust 构建和
@@ -53,11 +57,63 @@ jev-anything-tui \
   --bridge ./target/release/gui2tui-agent --session desktop --app 'Observed app' --spatial-tui
 ```
 
-trace 必须使用新路径，其父目录应由用户私有保存。模型读取实际 Human TUI 文字和
-少量公开状态、操作引用；完整文档保留在本地，屏外内容通过 Rust 导航读取。
-这属于部分视图输入，不能等同完整上下文模式。追加式消息保留旧前缀，默认最多
+trace 必须使用新路径，其父目录应由用户私有保存。view v46 / reader v36 的默认模型输入包含
+当前 Human TUI 文字、画面上可用操作的 ID 和参数域，以及可见目录项和反馈来源的定位引用。
+打开目录、正文或详情后，下一帧传递实际显示的内容。完整 AX、屏外候选和原始回读保存在本地。
+任务头固定，后续轮次追加模型原回复和状态更新。会话身份、执行回执及预算随协议传递。默认最多
 12 次模型决策和 12 个操作尝试；一次 batch 最多 4 个本次已公开对象。
 缓存命中、模型 done、动作回读与独立任务完成各自记录。
+
+当前开发版的 Human F3 和 Agent `open_actions`（不带查询）提供同一公共菜单/对象目录。
+`enter_group` 可以携带当前页目录行的 `entry_ref` 直接只读进入，或进入当前选择；
+`leave_group` 返回，`next_page` / `previous_page` 按实际视口翻结果页。Human F3 的
+Ctrl+PgDn/PgUp 使用同一分页方法，普通 PgDn/PgUp 仍滚详情。目录导航不接受
+query/context/exact；旧引用、owner/scope 变化或父路径变化会被拒绝。
+目录行只提供来源事实，具体 GUI 操作仍须取得当前
+`visible_bindings` 的 operation ID 后显式 execute。非空查询继续搜索全部原有公共操作。
+目录不会把未 Showing 的菜单伪装成 Showing，也不会预测尚未创建的对话框控件。
+此前协议 view v9 / reader v16 / prompt v22（incremental v3）。保留 reader v10 的实际
+导航元数据和查询回执；同一当前正向 find_action/find_command 结果的重复查询会被跳过，
+反馈后仍连续重复则 stalled。显式刷新、换路、GUI 写入后可重搜；负向或失败查询不复用。
+这不证明分支覆盖或任务完成，也不会恢复历史操作引用。单个操作的
+`accepted:null/effect:unknown` 回执若身份匹配并获得同 owner 的更新观察，循环会保留
+unknown 并继续决策；原操作受精确来源 guard 禁止重放。传输不确定、畸形回执和 batch
+unknown 不走此恢复路径。继续决策不等于确认成功。
+本地机制验证不代表模型已能低成本完成发现。
+
+reader v15 / prompt v21 默认把 `{"kind":"done"}` 作为模型自行报告的停止信号：
+立即结束，不要求 evidence / goal_review，也不追加 fresh 完成复核。可选 reason 用于说明
+模型判断。返回 `status=model_completed`、`completion_basis=model_reported`，
+`task_completed` 仍为 null；研究完成率由独立 oracle 记录。模型认为完成和实际任务完成
+分别计数，不能把前者自动当成功。首次 abstain 仍可在原预算内得到一次 fresh 探索复核。
+`termination_review` v4 明确给出 completion_policy、done_evidence_required 和
+done_review_enabled；默认后两项为 false。GUI执行、scope、identity及unknown重放guard不变。
+
+旧 reader v11–v14 的强制完成证据/goal_review/typed验证条件保留为历史实验条件。
+仅显式 `run_tui(..., verify_completion=True)` 才启用证据校验，配合 terminal_review
+启用旧有界完成复核。`validate_plan` 直接调用为兼容已有证据检查工具仍默认校验证据；
+产品循环显式传入 `verify_completion=False`。已有冻结运行和成绩不回改，当前条件需单独验证。
+文本基线和其它已公开事实继续供模型判断使用，不再成为默认 done 的硬门槛。
+
+view v9 / reader v16 / prompt v22 增加 Rust 选择的 `scope_surface_public_sources`：当前
+InteractionScope 允许的 StatusBar / Toolbar / Sidebar 来源，含AX已公开但当前未Showing
+或被终端overlay覆盖的对象。Reader只按引用复制小量 `scope_surface_public_state`，不扩展
+子树或增加操作。`showing_state` 是原始AX Showing的显式读取：成功Component读取可为
+known/false；失败、未公开、边界与密码来源保持unavailable/not_exposed/redacted，不能猜false。
+它不代表截图遮挡可见性。这些结构化事实可供本地检查和显式 evidence 模式使用。
+
+`operation_reentry` v2 保留先前scope-cycle例外，另允许同scope的一次明确新交互：先前
+无参数action被接受；同一精确来源和同一公开能力的完整新鲜原始Checked标志发生变化。
+`eligibility` 给出 before/current flag与观察编号；这不是把普通MenuItem的not_exposed
+改成unchecked，也不证明动作效果或任务完成。须显式new_interaction=true，按当前绑定重新
+fresh校验；不自动重放、不复用旧ID、不改旧receipt。状态读取失败/partial、焦点变化、
+标志未变、能力变化、unknown delivery、带参数操作与batch均不走新例外。not_attempted
+保留本次机会但仍须新观察和新决策。当前公开状态又变了时，原机会不再自动匹配。
+
+通用提示要求写入前利用已有状态，unknown不等于false；一个控件的Checked/焦点不能
+自动证明另一个表面的显隐。标签/描述无法确定功能时，先使用已有只读发现工具。
+没有Properties等任务专用别名、品牌/路径规则、自动反向点击或新的完成证据门槛。
+当前仅完成本地机制/实景资格验证，真实模型收益尚未建立，不继承旧版本成绩。
 
 客户端也可在宿主机运行，经显式配置的 `docker exec -i` 调用同一 GUI 容器中的
 桥接程序；`--bridge` 后是完整桥接命令。Jev 的 Dockerfile 固定了兼容的 GUI2TUI
@@ -140,3 +196,5 @@ AI TUI CLI 另提供 `--progress`，将步骤、回执、用量和停止原因�
 不要以 `git submodule update --remote` 代替固定版本的常规安装，也不要将现有
 独立开发 checkout 移入或覆盖到子模块目录。Jev Docker 的 GUI2TUI 构建 pin
 需要单独审阅，不能由父仓库 gitlink 自动推导。
+
+reader v12使用Rust声明的搜索覆盖空间和当前目录直接子项预览。preview是只读标签，仍需进入目录取得当前操作引用。exploration会标明旧查询的观察/作用域，以及当前分组是否曾进入；访问状态不等于覆盖完成。planning_budget的余量包含即将发出的请求，provider重试同样消耗余量；实际input/时间/全局闸门可能更早停止。无查询的open_actions/open_commands不能带context。

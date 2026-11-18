@@ -18,6 +18,12 @@ use std::{
 #[derive(Parser)]
 #[command(about = "Development Accessibility observation and exact-operation JSONL bridge")]
 struct Cli {
+    /// Opt-in private relation archive, shared with Human/Agent. No automatic exploration.
+    #[arg(long, requires = "relation_context")]
+    relation_store: Option<std::path::PathBuf>,
+    /// Explicit environment/version namespace; change it when requalifying history.
+    #[arg(long, requires = "relation_store")]
+    relation_context: Option<String>,
     #[arg(long, required_unless_present = "application_id")]
     app: Option<String>,
     /// Exact public application identity; never rebind by application name.
@@ -81,6 +87,10 @@ struct BatchOperation {
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    ExportRelationExperience,
+    ImportRelationExperience {
+        memory: Value,
+    },
     Observe,
     ObserveDocument,
     ObserveTuiText {
@@ -91,6 +101,7 @@ enum Request {
     TuiNavigate {
         observation_id: u64,
         action: String,
+        entry_ref: Option<String>,
         query: Option<String>,
         context: Option<String>,
         #[serde(default)]
@@ -179,6 +190,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         .await?
     };
     app.configure_decision_annotations(cli.decision_annotations);
+    if let Some(path) = &cli.relation_store {
+        app.configure_relation_store(path, cli.relation_context.as_deref().unwrap())
+            .map_err(io::Error::other)?;
+    }
     let mut observation: Option<AgentObservation> = None;
     let mut serial = 0u64;
     let mut stdout = io::stdout().lock();
@@ -229,9 +244,27 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     Err(error) => json!({"ok": false, "error": error, "delivery": "not_attempted"}),
                 }
             }
+            Ok(Request::ExportRelationExperience) => {
+                if observation.is_none() {
+                    json!({"ok":false,"error":"Observe before exporting experience","delivery":"not_attempted"})
+                } else {
+                    json!({"ok":true,"memory":app.agent_export_experience()})
+                }
+            }
+            Ok(Request::ImportRelationExperience { memory }) => {
+                if observation.is_none() {
+                    json!({"ok":false,"error":"Observe before importing read-only experience","delivery":"not_attempted"})
+                } else {
+                    match app.agent_import_experience(memory) {
+                        Ok(()) => json!({"ok":true,"execution_authority":false}),
+                        Err(error) => json!({"ok":false,"error":error,"delivery":"not_attempted"}),
+                    }
+                }
+            }
             Ok(Request::TuiNavigate {
                 observation_id,
                 action,
+                entry_ref,
                 query,
                 context,
                 exact,
@@ -248,34 +281,51 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 } else {
                     // Query navigation is re-evaluated on a fresh observation;
                     // no old object locator is silently rebound or activated.
-                    serial += 1;
-                    match app.agent_observe_document(serial).await {
-                        Ok(fresh) => match app
-                            .agent_tui_navigate(
-                                &fresh,
-                                &action,
-                                query.as_deref(),
-                                context.as_deref(),
-                                exact,
-                                max_steps,
-                                width,
-                                height,
-                            )
-                            .await
-                        {
-                            Ok(mut result) => {
-                                let data = fresh.data.clone();
-                                observation = Some(fresh);
-                                result["navigation"]["requested_observation_id"] =
-                                    json!(observation_id);
-                                json!({"ok":true,"observation":data,
-                                    "tui_view":result["tui_view"].take(),"navigation":result["navigation"].take()})
-                            }
-                            Err(error) => {
-                                json!({"ok":false,"error":error,"delivery":"not_attempted"})
-                            }
-                        },
+                    let selection = match entry_ref.as_deref() {
+                        Some(reference) if action == "enter_group" => app
+                            .agent_capture_directory_selection(prior.as_ref().unwrap(), reference)
+                            .map(Some),
+                        Some(_) => {
+                            Err("Directory references are only valid for enter_group".into())
+                        }
+                        None => Ok(None),
+                    };
+                    match selection {
                         Err(error) => json!({"ok":false,"error":error,"delivery":"not_attempted"}),
+                        Ok(selection) => {
+                            serial += 1;
+                            match app.agent_observe_document(serial).await {
+                                Ok(fresh) => match app
+                                    .agent_tui_navigate(
+                                        &fresh,
+                                        &action,
+                                        selection.as_ref(),
+                                        query.as_deref(),
+                                        context.as_deref(),
+                                        exact,
+                                        max_steps,
+                                        width,
+                                        height,
+                                    )
+                                    .await
+                                {
+                                    Ok(mut result) => {
+                                        let data = fresh.data.clone();
+                                        observation = Some(fresh);
+                                        result["navigation"]["requested_observation_id"] =
+                                            json!(observation_id);
+                                        json!({"ok":true,"observation":data,
+                                    "tui_view":result["tui_view"].take(),"navigation":result["navigation"].take()})
+                                    }
+                                    Err(error) => {
+                                        json!({"ok":false,"error":error,"delivery":"not_attempted"})
+                                    }
+                                },
+                                Err(error) => {
+                                    json!({"ok":false,"error":error,"delivery":"not_attempted"})
+                                }
+                            }
+                        }
                     }
                 }
             }

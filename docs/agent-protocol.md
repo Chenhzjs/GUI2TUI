@@ -333,10 +333,10 @@ remain separate. Legacy `observe` v1 operation shape is unchanged.
 ## Experimental shared Human Reader navigation
 
 `observe_tui_text` renders the actual Human spatial TUI with explicit
-`gui2tui.agent.tui-text.experimental.v4` metadata. This is partial viewport
+`gui2tui.agent.tui-text.experimental.v8` metadata. This is partial viewport
 content (`complete_document: false`); the complete current document remains in
 the same local response for validation. It is not a lossless model-input mode.
-`tui_navigate` publishes `gui2tui.agent.tui-navigation.experimental.v2` receipts.
+`tui_navigate` publishes `gui2tui.agent.tui-navigation.experimental.v4` receipts.
 Legacy `observe`, document v1 and their execution registry remain unchanged.
 
 Version v4 adds `focused.operation_discovery` for the exact current, public,
@@ -348,7 +348,46 @@ are neither executable references nor done evidence. Navigate first, then use
 only the newly published `visible_bindings`. Missing/empty hints do not prove
 absence elsewhere. Password subtrees, stale bindings and modal-excluded targets
 cannot supply a focus or hints; Reader/palette overlays have no base focus.
-Older v1-v3 captures retain their original meaning.
+Older v1-v5 captures retain their original meaning.
+
+Version v5 also publishes `visible_public_sources` for actually drawn read-only
+Text/Status sources, and `current_region_public_sources` for the selected Human
+region's public roots, including header-only regions. The latter follows Rust
+source provenance and removes descendants using the complete ancestor chain;
+it does not unfold all region content. Reader/palette overlays suppress covered
+base-region references. These are public fact sources, never executable bindings.
+The current reader root is likewise a read-only source. Full document nodes may
+include a SHA-256 fingerprint of complete public Text, computed from exact UTF-8
+bytes; unread, failed or protected content has no digest. This never promotes a
+cache preview to complete or proves independent task completion.
+
+Version v6 adds a shared public-source directory to Human F3 and `open_actions`
+without a query. Public menu ancestry supplies grouping; all original operations
+remain searchable and reachable under their exact public source. Non-Showing menu
+sources can be discovered without rewriting their GUI state. Directory rows grant
+no execution; entering a source reveals its current operation rows. The renderer's
+same current result range supplies `palette.rows` (label, group, source, selected,
+can_enter, and execution_authority=false), `path`, `mode`, `can_enter`, and
+`can_leave`. Drawn directory sources contribute read-only `visible_public_sources`.
+
+Version v7 adds opaque `entry_ref` values to drawn directory rows. Advertised
+`enter_group` accepts a current row's reference to enter it directly, or no
+reference to enter the selected row. Rust captures the published exact locator,
+parent path and owner before fresh acquisition, then verifies the same ancestry,
+session, generation and scope. Reordering cannot rebind a numeric index; missing,
+reparented and stale references are rejected. References grant no execution and
+are valid only in the observation that published them. `leave_group` returns to
+the parent. Neither action accepts query/context/exact, and neither invokes the
+Human Enter leaf-execution branch (gui_write=false / activation=not_attempted).
+
+Advertised `next_page` / `previous_page` use the renderer's actual result range;
+`has_next_page` / `has_previous_page` describe availability. Human Ctrl+PgDn/PgUp
+uses the same result paging method. Plain PgUp/PgDn and scroll_up/down still
+scroll details. Human Enter/Right and Left/Esc share directory methods. Typing or
+`find_action` searches the original whole public-operation inventory. A missing
+path/selection disables selected-row entry until a fresh selection or reopen.
+Local reference walkthroughs verify these mechanisms; model discovery and cost
+benefits remain unverified.
 
 The advertised `navigation_tools.actions` are mode-dependent. `open_reader`
 uses the existing Rust content catalogue, optionally matched by literal
@@ -449,3 +488,273 @@ context; it does not invent a title on the source node.
 The raw name/description remain available, and the Human F3 title and search
 reuse the shared label. Description wording does not establish action effects.
 These are additive fields; existing v1 command and authority rules are unchanged.
+
+### Public Text default attributes
+
+Current public Text nodes can include `text_default_attributes` with `status`,
+`source: "public_atspi_text_default_attributes"`,
+`coverage: "object_defaults_only"`, and an `attributes` map. `known` with an
+empty map is a successful empty read; `not_requested`, `not_exposed` and
+`unavailable` carry null attributes. These are public AT-SPI Text defaults,
+not an inventory of all attributes on every character range. Raw keys/values
+(for example `wrap-mode`) are preserved without deriving actions or states.
+The same source evidence also appears in `document_probes`. Failed metadata
+does not hide otherwise supported operations. Secret sources remain excluded.
+
+The thin TUI reader preserves this field for current visible nodes and exact
+fresh source readbacks. It is observation evidence, not an automatic task
+completion predicate or new execution authority.
+
+Scope selection reconciles providers' per-window remembered Focused flags
+against an unambiguous public active surface. Modal and popup precedence is
+unchanged. Raw source flags are retained; a HashMap's first Focused object is
+not treated as authoritative global GUI focus.
+
+### Shared search and Checked readback
+
+Human command/action search and Agent navigation share Rust literal matching.
+Non-exact queries ignore whitespace as well as case; exact queries retain
+whitespace. When an ordinary palette query has no literal matches, public rows
+sharing query words are shown as **word suggestions**, with their original names
+and bindings. Agent navigation reports `status: "suggested"`,
+`selection_confirmed: false`, and `match_basis: "shared_query_words"`. Suggestions
+are not synonyms or predicted effects; no GUI activation occurs. Exact queries
+never fall back to word suggestions. Scope, privacy, locator and current-binding
+checks remain in force.
+
+Nodes additionally expose `checked_state` from public AT-SPI states. A successful
+read with Checked present is `known/true`; absent Checked is `known/false` only
+for a publicly checkable role or explicit checkable flag. A plain MenuItem
+without that support is `not_exposed/null`. `indeterminate`, `unavailable` and
+`redacted` never become false. Boundary ancestors expose no Checked truth. Raw
+state flags are unchanged. This field is independent of a null text value,
+backend acceptance, primitive effect and independent task completion.
+
+### Discovery metadata (TUI view v8 / navigation v4)
+
+`navigation_tools.search_scopes` distinguishes `find_control` (focusable labels in the currently built Human TUI scene) from `find_action` (currently published public operations) and `find_command` (the Human command palette). Query receipts carry `search_coverage`, including space, interaction_scope, literal context filter and exact flag. `not_found` applies to those filters and that space; whole_GUI_coverage is always false. It does not prove missing application capability, complete AX acquisition or absence of future controls.
+
+For each currently drawn public-directory group, `palette.rows[].preview` contains all immediate entries from that same existing Rust directory, entry_count, coverage and execution_authority=false. It has no operation IDs, traversal refs or recursively expanded descendants. Duplicate labels and original order are retained; no goal ranking or silent truncation. Human rows show the direct-entry count and selected Human details expose the same list through normal detail scrolling. Preview labels alone authorize neither execute nor done.
+
+For open_actions/open_commands, context requires a nonempty query; omit both to browse. These literal parameter preconditions are published and checked by the current reader before dispatch. Current operation authority, session/generation/scope/locator/ticket/backend acceptance/readback are unchanged.
+
+
+### Read-only surface state (TUI view v9)
+
+`scope_surface_public_sources` lists Rust-selected public StatusBar, Toolbar and
+Sidebar nodes permitted by the current InteractionScope. Hidden AX surfaces and
+sources covered by a TUI overlay may contribute state; they grant no new
+`visible_bindings` or operation IDs and do not expand a subtree. Password ancestry,
+boundary sources, stale locator matches and modal exclusion remain enforced.
+
+Nodes add `showing_state` with status/value/source/meaning. AX Showing is known
+only after an applicable successful public state read; read failures, timeouts,
+stale objects, nonapplicability and protection remain explicit. This is not pixel
+visibility, occlusion, an action effect, or task completion. Raw states and other
+supported capabilities are retained. Existing document consumers may preserve the
+additive field; the view/client condition is explicitly versioned for experiments.
+
+
+### Shared changes viewport (view v10)
+
+`open_changes` opens the same read-only Changes view as Human F8. `scroll_down` and `scroll_up` browse its wrapped lines, and `close_changes` returns to the prior local view. Only currently advertised navigation actions are available. While open, `visible_bindings` is empty. Read changes, return, and discover current operations through the existing action directory before execution.
+
+The Rust runtime compares public facts and advertised operation descriptions at exact locators within the same session/generation and scope. A returning scope uses its previous public inventory. Observation intervals identify historical comparison boundaries. Newly observed does not imply newly created, missing does not imply deleted, and differences do not establish causality or completion. The actual rendered text is common to Human and Agent. Python performs no additional change inference.
+
+
+### Inline changes (view v11)
+
+The current Human viewport automatically reserves a bottom region for the latest public change summary. `changes.inline_text` is copied from those rendered terminal rows; it introduces no independent semantic selection or execution authority. Structured clients preserve this text too. The panel marks shown/total rows, comparison interval, and clipped long lines. F8/open_changes remains available for the full read-only record. Palette visibility and executable bindings use the reduced control area.
+
+
+### Current observation and action feedback (view13)
+
+The shared Rust feedback panel includes known current-scope structural surface Showing facts even when unchanged, a dialog observation-scope notice, and current public action labels beside changed sources. These labels are discovery material only; obtain a fresh current operation ID through the existing public navigation before execution. Prior menu-item Showing=false does not itself revoke an advertised action. The reader exports the same rendered inline_text; no Python effect inference is added.
+
+The DeepSeek TUI transport supports explicit thinking configuration through DEEPSEEK_THINKING and DEEPSEEK_REASONING_EFFORT. Default remains disabled. With thinking enabled the CLI uses max_tokens=4096. Research conditions must freeze model, thinking mode, effort and output reservation separately.
+
+
+### Changed-source inspection (view15 / reader25 / prompt34)
+
+`changes.inspection` carries read-only exact `find_action` navigation plans for changed sources that remain public in the current document and scope. Rust derives the query from the same Human F3 action index; the Changes detail view prints the exact query too. Each entry marks `execution_authority=false` and contains no operation ID. The plan only opens discovery; execution requires a new current published binding and the normal fresh authority checks. Removed, protected, stale and out-of-scope sources cannot supply a current inspection plan. No goal ranking, task-specific synonyms or inferred action effect is added.
+
+Explicit public control names take precedence over shared related group labels in the Human scene. Related labels remain the fallback for unnamed controls. This is presentation policy, not a change to roles, capabilities or TuiDocument organization.
+
+
+### Local relation memory (view17 / reader27 / prompt36)
+
+The shared Rust runtime retains per-scope TUI region hierarchies, public Action attempts and observation intervals in session-local memory. The default view exports only `changes.memory` counts and the `find_relations` query entry point, not the graph. `navigate/find_relations` requires a nonempty public-name, role or TUI-region query and supports `exact`; context is unsupported. Human F8 then `/` uses the same query and paged renderer. Results are read-only and have no executable bindings; `scroll_down/up` reads further pages and `close_changes` returns. `line_offset`, `line_count` and `more_below` describe the viewport.
+
+Edges describe public containment, observed scope transitions and temporal co-observation; they do not assert causality or task completion. Historical IDs never authorize execution. Currently unavailable or protected sources cannot republish historical labels or values. Scope changes preserve all intervening Action attempts in the comparable observation interval. Backend errors after dispatch retain unknown delivery. Memory resets on session/generation changes and is not cross-process persistent storage. Coverage currently concerns public Action invocation, not every mutation strategy.
+
+
+### Query-to-action navigation (view18 / reader28 / prompt37)
+
+`open_actions` and `find_action` are advertised from the read-only Changes/Relations viewer and leave that viewer before opening the shared public action palette. Human F3 makes the same transition. This is local navigation, not GUI activation, and removes the need for a separate close call. The resulting current bindings still require an explicit execute request through normal authority checks.
+
+
+### Historical subview clues and recovery (view20 / reader30 / prompt39)
+
+This supersedes view17's blanket withholding of all historical labels: a separate session-local discovery index may return previously public control labels and named public container/tab ancestors, explicitly marked historical and possibly stale. It excludes text-field contents and values; password-boundary and owner resets retire the index. It does not return historical state or executable IDs. Ordinary unavailable-source effect records still withhold details. Same-scope page changes retain discovery clues; ancestor group names do not prove a particular tab mapping. Current public entrances help rediscover cross-scope content; execution always requires fresh current capabilities.
+
+Human and Agent now share read-only Commands-group enter/leave methods. When advertised, `enter_group` without `entry_ref` enters the selected Commands group; public-source directory rows continue to use current row references. Mode-specific navigation descriptions agree with advertised actions. Neither route executes a GUI operation.
+
+Invalid-plan feedback includes recovery instructions or currently allowed actions. The loop stops after two **consecutive** invalid plans; a valid plan resets this streak, never the request, action, time or cost budgets. Closing/changing a view retires visible execution IDs; rediscover rather than reuse them. This differs from the previous cumulative two-error policy and must be frozen as a new research condition.
+
+Task results explicitly retain `task_verification.status=unknown` with evaluator review pending until independent assessment. Model done remains a stopping decision, not task-success evidence. Independent AX/GUI evaluation is recorded separately, with unknown preserved when evidence is insufficient.
+
+
+### Explicit reentry after a bounded unknown opening (reader31 / prompt40)
+
+`operation_reentry.v3` may expose a new scope-cycle opportunity after a precisely correlated `accepted=null / effect=unknown` opening receipt: a fresh positive public observation must show a different scope, and a different accepted operation must subsequently return to the exact original public scope. The source/action identity and current capability must still match; the model must choose the current ID with `new_interaction=true`. The eligibility packet preserves the original opening acceptance and origin/away/return observation IDs. It does not change the old receipt, prove causality/task success, automatically replay an operation or relax backend authority. Uncorrelated receipts, missing excursion, read-only return, owner changes and absent current capability do not qualify. Checked-state reentry retains its prior acceptance requirement.
+
+
+### Current-target contradiction guidance (reader31 / prompt41)
+
+The prompt explicitly asks the planner to compare the requested outcome with the target's latest public facts before choosing done. A related control change does not override a contradictory current surface observation. Missing effect evidence remains uncertain. This is planning guidance only: Rust feedback and operation authority are unchanged, and done still stops immediately without a mandatory verification round. Independent evaluation remains separate. The original excluded diagnostic task is unchanged; no reference action or route is supplied.
+
+
+### Target-related operation index (view21 / reader31 / prompt41)
+
+The shared Human/Agent relation renderer now leads with each matched target's current known state and public operation candidates whose sources changed in a related observation interval. Each link names its interval and observed source/target changes; temporal association does not establish causality. Session-local attempt counts retain original delivery and available subsequent target observations. No recorded attempt is not proof of never having used the control outside this session. Missing/protected current sources cannot republish old details. Historical IDs never execute; current action discovery and authority remain required. The detailed history remains paginated. This changes Rust presentation only; no model-generated relationships, automatic actions or task-completion predicate is introduced.
+
+
+### Relation priority without route exclusion (view22 / prompt42)
+
+Related records guide inspection order, never restrict the public operation set. Recorded actions join the candidate index even when their own source state did not change. Deduplicated candidate summaries retain all matching observation intervals in paged details. Historical entrances are rediscovery-only, not assertions of new unexplored routes. Human F3 / Agent open_actions remain available for general discovery. Coverage is session-local and query-relative, not complete GUI function coverage; unavailable/protected details stay withheld. Changes pagination uses full-size offsets instead of a u16 line ceiling.
+
+
+### Explicit relation-route review (view23 / reader32 / prompt43)
+
+Rust exports `changes.relation_candidates` from the same query that renders the shared view. Fields are current public labels/action names and session attempt counts, never execution authority. While the current relation result has untried candidates, the harness requires exact-label `find_action` inspection, relation scrolling, or a nonempty `relation_skip_reason` to take a different route. Normal `reason` is not a substitute. An inspection is not execution and does not imply success; this is not a mandatory sweep of all candidates. Done/abstain/handoff retain existing stopping policies. Rejections never write GUI and count against the same budgets/invalid-plan policy; decisions and explicit skips are recorded.
+
+
+### Explicit read-only experience transfer (view28)
+
+After an observation, the local controller may issue `export_relation_experience`
+or `import_relation_experience` with a `memory` object. These are not model plan
+operations and do not execute GUI actions. The versioned archive retains named
+public actions, known checked/showing transitions, observation-interval action
+counts, and discovered control labels. It omits text payloads, runtime locators,
+operation IDs and tickets. Export currently covers retained records whose source
+can still be matched to current public sources; it is not a complete application
+behavior model. Previously imported archives are not merged into a new export.
+
+A new session must first observe its own state. Import supplies historical hints
+only: current public role/label/action matches gate their presentation, and normal
+fresh discovery and execution authority remain necessary. Relationships render
+through the shared Human/Agent Changes view. They explicitly state that the
+context was reset and temporal association is neither causality nor current
+state. All matching intervals remain available through paging. Namespace changes
+clear imported memory; a protected text scope also clears it conservatively.
+This endpoint accepts an explicitly selected local archive; it does not
+implicitly load memory across applications or launch exploration on TUI rebuild.
+
+The research restoration procedure rebuilds a disposable HOME, display and input
+fixture, then compares independent public AX state against the pre-exploration
+baseline before importing memory. Failed or incomplete comparison blocks the
+model run. This is isolated environment restoration, **not** a general GUI undo
+or proof of restoration of private/global application state. Neither baseline,
+qualification results, nor evaluator screenshots enter model messages. The
+condition is prior-exploration-assisted interaction and its exploration cost must
+be reported separately from task-time cost.
+
+
+### State-change-first relation presentation (view29)
+
+Relation queries stably prioritize matched-target state changes over unchanged
+observations. Imported intervals show the target before/after values once,
+followed immediately by their currently public associated operations. Unchanged
+intervals remain in the paginated view; original interval IDs and action counts
+are preserved. Candidate summaries carry `observed_state_change`, historical
+target observations, interval ID/count, and explicitly unconfirmed causality.
+Candidate deduplication keeps the first ranked label/action; full interval
+records are not deduplicated away. Session-local interval indexes also rank
+matched-target changes first. Human and Agent share the Rust rendering and
+ordering; no application-specific rule, new operation, mandatory execution,
+model prompt change, or inferred causal binding is introduced.
+
+
+### Names as hypotheses, observations as evidence (prompt44)
+
+The common Agent prompt distinguishes name-based effect hypotheses, temporal
+associations, and fresh observations after execution. A conventional name alone
+cannot refute a recorded association with a target change. Finding/inspecting an
+action is not a trial of its effect. When an appropriately authorized current
+operation is available, the model should consider testing it and reading back
+the target, or ground a different route in evidence/constraints. Multi-action
+intervals and reset contexts remain uncertain. Unknown delivery is not replay
+authorization. No automatic execution or text classifier was added: current
+capability/authority checks, other routes and terminal decisions remain intact.
+This changes prompt43 to prompt44 only; view29 and reader32 remain unchanged.
+
+
+### Per-action readback and longer history (view30)
+
+The Rust observation graph now records `single_action_readback` separately from
+`historical_interval`. A direct record requires a public pre-action observation,
+exactly one newly recorded action, a completed delivery result (accepted/unknown/
+rejected retained unchanged), and the first subsequent observation in the same
+scope. Scope excursions or multiple actions without intervening observation do
+not qualify. Unknown delivery never becomes acceptance or replay permission.
+
+Direct records retain unchanged known surfaces and the action target's known
+checked/showing fields: no change in this readback does not prove no delayed
+effect. Long baselines remain available for delayed and cross-scope changes;
+returning from a dialog does not attribute parent-surface changes solely to Close.
+Within changed/unchanged groups, direct evidence ranks ahead of broad intervals.
+A first readback is still temporal evidence, not unique causation or task success.
+
+Portable observations retain `evidence_kind` and total action count. Older archives
+without the field stay `historical_interval`; they are never promoted. A claimed
+single-action record with incompatible action counts is rejected. Import remains
+read-only and newly observed current state/authority controls execution. Shared
+Human/Agent presentation exposes the evidence type. Reader32/prompt44 are unchanged.
+Coverage remains the existing named public Action recording path; this does not
+claim complete capture of every application effect or other semantic write kind.
+
+
+## view34：持久化与增量关系试验
+
+Human/Agent 可用相同的 `--relation-store PATH --relation-context CONTEXT` 显式接入私有单写者档案。便携经验 v3 兼容 v1/v2，合并历史并保存不含执行身份的探索进度；unknown 不自动重放，旧凭据不复用。当前效果扩展与失败边界见 [增量关系档案](incremental-relation-memory.md)。默认不落盘、不主动探索；reader32 / prompt46 不变。
+
+view35 修正增量探索的菜单入口保留：公开 `ShowMenu` 即使已在同一上下文观察过也不跳过，避免菜单未形成新 modal scope 时漏掉发现路径；unknown 仍不自动重放。经验格式仍为 v3，reader32 / prompt46 不变。
+
+
+### Relation evidence and read-only navigation (view36 / reader33 / prompt47)
+
+Rust supplies `link_kind` on relation candidates. `recorded_action` means the
+specific operation occurs in that observation interval (object **and action**
+match); `co_observed_operation` means an operation of a related public object,
+not an operation recorded as executed in that interval. Interval evidence such
+as `single_action_readback` describes the interval, not every candidate's effect.
+Neither kind establishes causality or current execution authority. Historical
+queries retain their recorded actions and context; discovery paths remain routes,
+not effect claims. Human text and Agent metadata share this Rust classification.
+
+Reader relation-review v2 preserves advisory candidates, including old views
+without typed links. Only typed recorded-action candidates can require an
+execution review. Every protocol-valid `navigate` and `observe` remains allowed,
+including `close_changes`, returning and looking up a different action. Terminal
+decisions remain immediate. Alternative execution can supply
+`relation_skip_reason`; normal current-capability, identity, scope and parameter
+validation still applies before this review. This change is locally verified;
+previous model results belong to their frozen versions.
+
+
+### Explicit observation stall counter (reader34; view36 / prompt47 unchanged)
+
+The reader counts unchanged results of consecutive model `observe` plans
+separately from the general public-state digest feedback. Two completed,
+unchanged explicit observations block a third consecutive observation. A valid
+non-observe plan or an actual public-state change resets this explicit counter.
+Read-only navigation can leave the GUI unchanged without consuming this allowance.
+`observation_progress` publishes `consecutive_unchanged_explicit_observes` and
+`explicit_observe_stop_after`; its original all-observation change fields remain
+facts rather than a proxy for exploration progress. Duplicate-query checks and
+all request, action, time, cost and execution-authority limits remain in force.
+
+
+### Passive relation memory (view44)
+
+Human and Agent Changes show observed transitions and current actions. There is no offline exploration frontier, scheduling queue or automatic GUI dispatcher. A nonmodal outer dialog still exposes its public controls when focus is in a nested internal window; normal scope and execution checks apply. See [relation persistence](incremental-relation-memory.md).

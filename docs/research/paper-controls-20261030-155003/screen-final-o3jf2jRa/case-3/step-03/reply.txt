@@ -1,0 +1,1 @@
+{"kind":"done","reason":"当前 Toolbar 的 AX Showing=false，initial-image.png 仍在当前应用窗口中打开。"}

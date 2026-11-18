@@ -211,6 +211,62 @@ fn full_fixture() -> Fixture {
 }
 
 #[test]
+fn complete_public_text_fingerprint_preserves_preview_and_exact_bytes() {
+    let fixture = full_fixture();
+    let id = fixture.id("/a/body");
+    let mut document = build_document(&fixture.input()).unwrap();
+    let original_cache = document.nodes[&id].value.clone();
+    let fingerprint = |doc: &TuiDocument| {
+        wire::to_agent_document(doc)["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id.get())
+            .unwrap()["text_fingerprint"]
+            .clone()
+    };
+    document
+        .text_reads
+        .insert(id, TextRead::Complete("".into()));
+    let empty = fingerprint(&document);
+    assert_eq!(
+        empty["sha256"],
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    document
+        .text_reads
+        .insert(id, TextRead::Complete("  尾部\n".into()));
+    let complete = fingerprint(&document);
+    assert_eq!(complete["status"], "complete");
+    assert_eq!(complete["characters"], 5);
+    assert_eq!(complete["utf8_bytes"], 9);
+    assert_ne!(complete["sha256"], empty["sha256"]);
+    document
+        .text_reads
+        .insert(id, TextRead::Complete("  尾部".into()));
+    assert_ne!(complete["sha256"], fingerprint(&document)["sha256"]);
+    document.text_reads.insert(id, TextRead::Unavailable);
+    assert_eq!(
+        fingerprint(&document),
+        serde_json::json!({"status":"unavailable"})
+    );
+    document.text_reads.insert(id, TextRead::NotRequested);
+    assert_eq!(
+        fingerprint(&document),
+        serde_json::json!({"status":"not_requested"})
+    );
+    document.boundary_nodes.insert(id);
+    document
+        .text_reads
+        .insert(id, TextRead::Complete("SECRET-TEXT".into()));
+    assert_eq!(
+        fingerprint(&document),
+        serde_json::json!({"status":"redacted"})
+    );
+    assert_eq!(document.nodes[&id].value, original_cache);
+}
+
+#[test]
 fn cached_value_completeness_requires_same_source_complete_public_text() {
     let fixture = full_fixture();
     let id = fixture.id("/a/body");
@@ -316,6 +372,18 @@ fn sensitive_sources_are_removed_before_relationship_labels_content_and_commands
     fixture.reads.insert(
         fixture.id("/password/child"),
         TextRead::Complete("SECRET_TEXT".into()),
+    );
+    fixture.metadata.insert(
+        fixture.id("/password/child"),
+        MetadataRead::Known(crate::backend::DocumentProbe {
+            locator: Some(BackendLocator::new(":1.90", "/password/child")),
+            text_interface: true,
+            text_default_attributes: Some(Box::new(std::collections::HashMap::from([(
+                "example".into(),
+                "SECRET_TEXT_ATTRIBUTE".into(),
+            )]))),
+            ..Default::default()
+        }),
     );
     let mut runtime = crate::runtime::RuntimeSession::default();
     fixture.observation.generation =
@@ -715,6 +783,111 @@ fn human_window_policy_cannot_modify_the_document_or_operation_inventory() {
     assert!(reader_catalog.get(fixture.id("/a")).is_some());
     assert!(reader_catalog.get(fixture.id("/b")).is_some());
     assert!(doc.regions.root.kind == SemanticRegionKind::ApplicationShell);
+}
+
+#[test]
+fn checked_readback_distinguishes_unchecked_unexposed_and_failed_without_changing_flags() {
+    for (role, states, failure, status, value) in [
+        (
+            SemanticRole::CheckBox,
+            vec![SemanticState::Checked],
+            false,
+            "known",
+            Some(true),
+        ),
+        (SemanticRole::CheckBox, vec![], false, "known", Some(false)),
+        (SemanticRole::MenuItem, vec![], false, "not_exposed", None),
+        (
+            SemanticRole::CheckBox,
+            vec![SemanticState::Indeterminate],
+            false,
+            "indeterminate",
+            None,
+        ),
+        (SemanticRole::CheckBox, vec![], true, "unavailable", None),
+    ] {
+        let mut n = node("/check", role, Some("Public option"), vec![]);
+        n.states = states.clone();
+        n.truncations = if failure {
+            vec![crate::semantic::TreeTruncation::ReadFailure {
+                operation: "read states",
+                node_id: n.backend_locator.encode(),
+            }]
+        } else {
+            vec![]
+        };
+        let fixture = Fixture::new(node(
+            "/window",
+            SemanticRole::Window,
+            Some("Window"),
+            vec![n],
+        ));
+        let source = fixture.id("/check");
+        let doc = build_document(&fixture.input()).unwrap();
+        let wire = super::wire::to_agent_document(&doc);
+        let row = wire["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == source.get())
+            .unwrap();
+        assert_eq!(row["checked_state"]["status"], status);
+        assert_eq!(row["checked_state"]["value"], serde_json::json!(value));
+        assert_eq!(doc.nodes[&source].states, states);
+        assert_eq!(row["value"], serde_json::json!(doc.nodes[&source].value));
+    }
+}
+
+#[test]
+fn text_default_attributes_keep_source_status_and_do_not_change_operations() {
+    let mut fixture = full_fixture();
+    let source = fixture.id("/a/body");
+    let locator = fixture.cache.node(source).unwrap().backend_locator.clone();
+    let operations = build_document(&fixture.input()).unwrap().operations;
+    let attributes = std::collections::HashMap::from([("wrap-mode".into(), "word_char".into())]);
+    for (value, failed, status) in [
+        (None, false, "not_requested"),
+        (Some(attributes), false, "known"),
+        (Some(std::collections::HashMap::new()), false, "known"),
+        (None, true, "unavailable"),
+    ] {
+        fixture.metadata.insert(
+            source,
+            MetadataRead::Known(crate::backend::DocumentProbe {
+                locator: Some(locator.clone()),
+                text_interface: true,
+                text_default_attributes: value.clone().map(Box::new),
+                unavailable_fields: if failed {
+                    vec!["text_default_attributes"]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            }),
+        );
+        let doc = build_document(&fixture.input()).unwrap();
+        assert_eq!(doc.operations, operations);
+        let wire = super::wire::to_agent_document(&doc);
+        let node = wire["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == source.get())
+            .unwrap();
+        assert_eq!(node["text_default_attributes"]["status"], status);
+        assert_eq!(
+            node["text_default_attributes"]["coverage"],
+            "object_defaults_only"
+        );
+        assert_eq!(
+            node["text_default_attributes"]["attributes"],
+            serde_json::json!(value)
+        );
+    }
+    if let MetadataRead::Known(probe) = fixture.metadata.get_mut(&source).unwrap() {
+        probe.locator = Some(BackendLocator::new(":1.90", "/different-source"));
+    }
+    assert!(build_document(&fixture.input()).is_err());
 }
 
 #[test]
@@ -1396,6 +1569,8 @@ fn named_input_action_contract_is_shared_without_inventing_submission() {
                         all_scopes: false,
                         scope_switchable: false,
                         detail_scroll: 0,
+                        directory_path: None,
+                        directory_previews: Default::default(),
                     }),
                     choice: None,
                     content: None,
@@ -1460,4 +1635,186 @@ fn public_description_labels_actions_without_scene_or_showing_and_redacts_secret
             .unwrap()["description"],
         "Clear search text"
     );
+}
+
+#[test]
+fn showing_readback_distinguishes_hidden_unexposed_and_failed_without_changing_flags() {
+    for (showing, component, failure, status, value) in [
+        (false, true, false, "known", Some(false)),
+        (true, true, false, "known", Some(true)),
+        (false, false, false, "not_exposed", None),
+        (true, true, true, "unavailable", None),
+    ] {
+        let mut surface = node(
+            "/surface",
+            SemanticRole::StatusBar,
+            Some("Public surface"),
+            vec![],
+        );
+        if showing {
+            surface.states.push(SemanticState::Other("showing".into()));
+        }
+        if component {
+            surface.debug.interfaces.push("Component".into());
+        }
+        if failure {
+            surface
+                .truncations
+                .push(crate::semantic::TreeTruncation::ReadFailure {
+                    operation: "read states",
+                    node_id: surface.backend_locator.encode(),
+                });
+        }
+        let original = surface.states.clone();
+        let fixture = Fixture::new(node(
+            "/window",
+            SemanticRole::Window,
+            Some("Window"),
+            vec![surface],
+        ));
+        let id = fixture.id("/surface");
+        let doc = build_document(&fixture.input()).unwrap();
+        let wire = super::wire::to_agent_document(&doc);
+        let row = wire["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == id.get())
+            .unwrap();
+        assert_eq!(row["showing_state"]["status"], status);
+        assert_eq!(row["showing_state"]["value"], serde_json::json!(value));
+        assert_eq!(doc.nodes[&id].states, original);
+    }
+}
+
+#[test]
+fn checked_action_state_is_adjacent_without_changing_wire_or_execution() {
+    use crate::tui::palette::{CommandPalette, PaletteOutcome};
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let mut option = node(
+        "/option",
+        SemanticRole::MenuItem,
+        Some("Public option"),
+        vec![],
+    );
+    option.debug.interfaces.push("Component".into());
+    option.states.push(SemanticState::Checked);
+    option.actions.push(action("Press"));
+    let mut f = Fixture::new(node(
+        "/window",
+        SemanticRole::Window,
+        Some("Window"),
+        vec![option],
+    ));
+    f.operations = public_operations(&f.cache, &f.scopes, &f.values);
+    let mut doc = build_document(&f.input()).unwrap();
+    let target = f.id("/option");
+    let locator = doc.nodes[&target].backend_locator.clone();
+    let operation = PublicOperation::Action("Press".into());
+    let search_label = "Public option › Action: Press";
+    let mut palette = CommandPalette::public_actions(
+        doc.commands.clone(),
+        doc.invocable_scope,
+        vec![(
+            target,
+            locator.clone(),
+            search_label.into(),
+            operation.clone(),
+        )],
+    );
+    palette.set_target_contexts(&doc);
+    palette.set_target_titles(|_| Some("[MenuItem] Public option".into()));
+    palette.set_action_presentations(|id, op| doc.action_presentation(id, op));
+    palette.set_query(search_label.into());
+    assert_eq!(palette.entries().len(), 1);
+    assert_eq!(palette.entries()[0].label, search_label);
+    assert_eq!(
+        palette.entries()[0].short_label(),
+        "Action: Press · checked=true · [MenuItem] Public option · AX area=Window · Showing=false"
+    );
+    assert!(
+        palette.entries()[0]
+            .detail_text()
+            .contains("not an action effect")
+    );
+    let before = wire::to_agent_document(&doc);
+    assert!(
+        before["operations"][0]["action_semantics"]
+            .get("target_checked_state")
+            .is_none()
+    );
+    assert_eq!(
+        before["operations"][0]["action_semantics"]["effect_semantics"],
+        "provider_defined"
+    );
+    assert!(matches!(palette.handle_key(KeyEvent::from(KeyCode::Enter)),
+        PaletteOutcome::InvokeAction(id, loc, PublicOperation::Action(name))
+            if id == target && loc == locator && name == "Press"));
+
+    // A new public snapshot lacking a MenuItem's Checked flag stays unknown.
+    doc.observation.observation_id += 1;
+    doc.nodes
+        .get_mut(&target)
+        .unwrap()
+        .states
+        .retain(|s| *s != SemanticState::Checked);
+    palette.set_action_presentations(|id, op| doc.action_presentation(id, op));
+    assert_eq!(
+        palette.entries()[0].short_label(),
+        "Action: Press · [MenuItem] Public option · AX area=Window · Showing=false"
+    );
+    let after = wire::to_agent_document(&doc);
+    assert_eq!(before["operations"], after["operations"]);
+    let target_row = after["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == target.get())
+        .unwrap();
+    assert_eq!(target_row["checked_state"]["status"], "not_exposed");
+    assert!(target_row["checked_state"]["value"].is_null());
+}
+
+#[test]
+fn checked_action_state_shows_known_values_and_omits_unknown_markers() {
+    for (role, states, failed, expected) in [
+        (SemanticRole::CheckBox, vec![], false, Some("checked=false")),
+        (
+            SemanticRole::CheckBox,
+            vec![SemanticState::Indeterminate],
+            false,
+            None,
+        ),
+        (
+            SemanticRole::MenuItem,
+            vec![SemanticState::Checked],
+            true,
+            None,
+        ),
+        (SemanticRole::Button, vec![], false, None),
+    ] {
+        let mut source = node("/source", role, Some("Public control"), vec![]);
+        source.states = states;
+        source.actions.push(action("Press"));
+        if failed {
+            source
+                .truncations
+                .push(crate::semantic::TreeTruncation::ReadFailure {
+                    operation: "read states",
+                    node_id: source.backend_locator.encode(),
+                });
+        }
+        let f = Fixture::new(node(
+            "/window",
+            SemanticRole::Window,
+            Some("Window"),
+            vec![source],
+        ));
+        let doc = build_document(&f.input()).unwrap();
+        let presentation = doc
+            .action_presentation(f.id("/source"), &PublicOperation::Action("Press".into()))
+            .unwrap();
+        assert_eq!(presentation.target_checked_state.as_deref(), expected);
+    }
 }

@@ -58,6 +58,8 @@ pub struct PaletteRender<'a> {
     pub all_scopes: bool,
     pub scope_switchable: bool,
     pub detail_scroll: usize,
+    pub directory_path: Option<Vec<&'a str>>,
+    pub directory_previews: std::collections::HashMap<usize, Vec<String>>,
 }
 
 // Terminal-native colors preserve the user's background. Focus also has a
@@ -91,7 +93,7 @@ fn scope_caption(scope: Option<&crate::transcompile::InteractionScope>, fallback
     format!("[{kind}] {}", scope.label.as_deref().unwrap_or("Unnamed"))
 }
 
-fn clipped(text: &str, width: u16) -> String {
+pub(crate) fn clipped(text: &str, width: u16) -> String {
     let text = text.replace(['\n', '\r', '\t'], " ");
     let line = Line::from(text.as_str());
     if line.width() <= usize::from(width) {
@@ -147,7 +149,15 @@ pub struct ContentRender {
     pub table_cell_activation: bool,
 }
 
-pub fn render(frame: &mut Frame<'_>, mut context: RenderContext<'_>) -> Vec<HitRegion> {
+pub fn render(frame: &mut Frame<'_>, context: RenderContext<'_>) -> Vec<HitRegion> {
+    render_in_area(frame, frame.area(), context)
+}
+
+pub fn render_in_area(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    mut context: RenderContext<'_>,
+) -> Vec<HitRegion> {
     let panel_has_key_guide = context.palette.is_some() || context.edit_session.is_some();
     let navigator = context
         .spatial
@@ -218,7 +228,6 @@ pub fn render(frame: &mut Frame<'_>, mut context: RenderContext<'_>) -> Vec<HitR
     } else {
         hints
     };
-    let area = frame.area();
     let content_area = main_content_area(area);
     let footer_area = Rect::new(
         area.x,
@@ -1706,6 +1715,9 @@ fn render_elements(
 
 fn interaction(element: &SceneElement) -> Option<HitInteraction> {
     match element.kind {
+        SceneElementKind::Text { .. } | SceneElementKind::Status { .. } => {
+            Some(HitInteraction::ReadOnly)
+        }
         SceneElementKind::Button { .. }
         | SceneElementKind::Toggle { .. }
         | SceneElementKind::Checkbox { .. }
@@ -1901,7 +1913,7 @@ fn palette_help(width: u16) -> &'static str {
     if width < 60 {
         "↑↓ Select · Enter Use · Esc Back"
     } else {
-        "↑/↓ Select · Enter Use · PgUp/PgDn Details · Esc Back"
+        "↑↓ Select · Enter Use · Ctrl+Pg↑↓ Page · Pg↑↓ Details · Esc Back"
     }
 }
 
@@ -1943,7 +1955,19 @@ fn render_palette(frame: &mut Frame<'_>, area: Rect, palette: PaletteRender<'_>)
     frame.render_widget(
         Paragraph::new(clipped(
             &format!(
-                "Scope: {search_scope}{}",
+                "{}{}",
+                palette
+                    .directory_path
+                    .as_ref()
+                    .map(|path| format!(
+                        "Public sources: {}",
+                        if path.is_empty() {
+                            "root".to_owned()
+                        } else {
+                            path.join(" › ")
+                        }
+                    ))
+                    .unwrap_or_else(|| format!("Scope: {search_scope}")),
                 if palette.scope_switchable {
                     " · F2 toggle"
                 } else {
@@ -1956,7 +1980,17 @@ fn render_palette(frame: &mut Frame<'_>, area: Rect, palette: PaletteRender<'_>)
         scope,
     );
     let result_block = Block::default()
-        .title(" Results ")
+        .title(
+            if palette
+                .entries
+                .iter()
+                .any(PaletteEntry::is_query_suggestion)
+            {
+                " Word suggestions · choose a public label "
+            } else {
+                " Results "
+            },
+        )
         .borders(Borders::TOP)
         .border_style(Style::default().fg(Color::DarkGray));
     let list_area = result_block.inner(results);
@@ -1974,14 +2008,20 @@ fn render_palette(frame: &mut Frame<'_>, area: Rect, palette: PaletteRender<'_>)
         let section = entry.section_label().filter(|section| {
             index == start || palette.entries[index - 1].section_label() != Some(*section)
         });
+        let preview_count = palette
+            .directory_previews
+            .get(&index)
+            .map(|p| format!(" · {} direct entries", p.len()))
+            .unwrap_or_default();
         let text = format!(
-            "{} {}{}",
+            "{} {}{}{}",
             if selected { ">" } else { " " },
             section.map_or_else(
                 || entry.short_label(),
                 |label| format!("{label} · {}", entry.short_label())
             ),
-            if entry.group { " ›" } else { "" }
+            if entry.group { " ›" } else { "" },
+            preview_count
         );
         frame.render_widget(
             Paragraph::new(clipped(&text, list_area.width)).style(if selected {
@@ -2010,7 +2050,14 @@ fn render_palette(frame: &mut Frame<'_>, area: Rect, palette: PaletteRender<'_>)
     let detail_area = detail_block.inner(details);
     frame.render_widget(detail_block, details);
     if let Some(entry) = palette.entries.get(palette.selected) {
-        let lines = super::palette::detail_lines(&entry.detail_text(), detail_area.width);
+        let detail = super::palette::detail_with_preview(
+            entry,
+            palette
+                .directory_previews
+                .get(&palette.selected)
+                .map(Vec::as_slice),
+        );
+        let lines = super::palette::detail_lines(&detail, detail_area.width);
         let offset = palette
             .detail_scroll
             .min(lines.len().saturating_sub(usize::from(detail_area.height)));
@@ -2073,6 +2120,26 @@ mod tests {
             }),
             strategy: PresentationStrategy::DirectWidget,
         }
+    }
+
+    #[test]
+    fn static_text_and_status_hits_never_activate_even_with_a_source_binding() {
+        for kind in [
+            SceneElementKind::Text {
+                text: "public label".into(),
+            },
+            SceneElementKind::Status {
+                text: "public status".into(),
+            },
+        ] {
+            assert_eq!(interaction(&element(kind)), Some(HitInteraction::ReadOnly));
+        }
+        assert_eq!(
+            interaction(&element(SceneElementKind::Button {
+                label: "public action".into()
+            })),
+            Some(HitInteraction::Activate)
+        );
     }
 
     fn spatial_region(
@@ -2698,6 +2765,8 @@ mod tests {
                             all_scopes: false,
                             scope_switchable: false,
                             detail_scroll: 0,
+                            directory_path: None,
+                            directory_previews: Default::default(),
                         },
                     )
                 })
@@ -2851,6 +2920,8 @@ mod tests {
                             all_scopes: false,
                             scope_switchable: false,
                             detail_scroll: 0,
+                            directory_path: None,
+                            directory_previews: Default::default(),
                         }),
                         choice: None,
                         content: None,

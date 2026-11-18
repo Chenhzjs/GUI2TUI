@@ -1,0 +1,1 @@
+{"kind":"done","reason":"Wrap Lines is already checked in Options. No action was taken, so the document text and open window were preserved."}

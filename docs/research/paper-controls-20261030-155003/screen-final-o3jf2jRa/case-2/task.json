@@ -1,0 +1,23 @@
+{
+  "id": "t023",
+  "application": "eom",
+  "editor": false,
+  "initial_text": "",
+  "literals": [],
+  "oracle": "toggle",
+  "feature": "fullscreen",
+  "image": true,
+  "strict_application_holdout": false,
+  "qualification": "not_yet_run",
+  "goal": "启用当前应用的 Fullscreen；保持当前 initial-image.png 文件及应用窗口打开。",
+  "oracle_labels": [
+    "Fullscreen",
+    "Full Screen"
+  ],
+  "desired_checked": true,
+  "launch_argv": [
+    "/usr/bin/eom",
+    "/tmp/MqQUqogw/work1/input/initial-image.png"
+  ],
+  "public_workspace": "/tmp/MqQUqogw/work1/input"
+}

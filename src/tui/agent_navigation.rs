@@ -1,16 +1,9 @@
 //! Bounded local navigation over the existing Human TUI. Never activates a GUI.
 use super::*;
+use crate::transcompile::command::{matches_public_text as matches_text, shares_query_word};
 use crate::transcompile::document;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-
-fn matches_text(value: &str, query: &str, exact: bool) -> bool {
-    if exact {
-        value.to_lowercase() == query.to_lowercase()
-    } else {
-        value.to_lowercase().contains(&query.to_lowercase())
-    }
-}
 
 // A public name is searchable independently of its role/path decoration.
 fn matches_palette_text(
@@ -32,6 +25,7 @@ fn matches_current_palette_entry(
     query: &str,
     context: Option<&str>,
     exact: bool,
+    suggestions: bool,
 ) -> bool {
     let Some((target, locator)) = entry.runtime_target() else {
         return false;
@@ -43,15 +37,23 @@ fn matches_current_palette_entry(
     }) else {
         return false;
     };
-    matches_palette_text(
+    (matches_palette_text(
         &entry.label,
         &entry.title,
         node.name.as_deref(),
         query,
         exact,
-    ) && context.is_none_or(|q| {
-        matches_text(&entry.label, q, false) || matches_text(&entry.title, q, false)
-    })
+    ) || (suggestions
+        && !exact
+        && (shares_query_word(&entry.label, query)
+            || shares_query_word(&entry.title, query)
+            || node
+                .name
+                .as_deref()
+                .is_some_and(|name| shares_query_word(name, query)))))
+        && context.is_none_or(|q| {
+            matches_text(&entry.label, q, false) || matches_text(&entry.title, q, false)
+        })
 }
 
 impl TuiApplication {
@@ -59,6 +61,7 @@ impl TuiApplication {
         if let Some(palette) = self.command_palette.as_mut()
             && let Some((query, context, exact)) = palette.navigation_query()
         {
+            let suggestions = palette.has_word_suggestions();
             // Re-evaluate the literal query on current sources, never retain old IDs.
             palette.retain_entries(|entry| {
                 matches_current_palette_entry(
@@ -68,6 +71,7 @@ impl TuiApplication {
                     &query,
                     context.as_deref(),
                     exact,
+                    suggestions,
                 )
             });
         }
@@ -75,6 +79,7 @@ impl TuiApplication {
     /// Mirror leaving the Human palette before an explicitly requested GUI use.
     pub fn agent_tui_prepare_execution(&mut self) {
         self.command_palette = None;
+        self.changes.visible = false;
     }
 
     // Keep the explicit protocol fields at this adapter boundary.
@@ -83,6 +88,7 @@ impl TuiApplication {
         &mut self,
         observed: &AgentObservation,
         action: &str,
+        entry: Option<&crate::tui::palette::DirectorySelection>,
         query: Option<&str>,
         context: Option<&str>,
         exact: bool,
@@ -94,6 +100,15 @@ impl TuiApplication {
         self.agent_render_tui_text(observed, width, height)?;
         if !(1..=256).contains(&max_steps) {
             return Err("TUI find requires 1..256 local steps".into());
+        }
+        if matches!(
+            action,
+            "enter_group" | "leave_group" | "next_page" | "previous_page"
+        ) && (query.is_some() || context.is_some() || exact)
+        {
+            return Err(
+                "Directory enter/leave uses the current selection, not a search query".into(),
+            );
         }
         if self.edit_session.is_some()
             || self.choice_overlay.is_some()
@@ -111,6 +126,9 @@ impl TuiApplication {
             )
         {
             return Err("Close the current TUI palette before changing scene regions".into());
+        }
+        if entry.is_some() && action != "enter_group" {
+            return Err("A directory reference is only valid for read-only enter_group".into());
         }
         let before = self.tui_navigation_state();
         let mut result = json!({"status":"moved","steps":1});
@@ -135,7 +153,36 @@ impl TuiApplication {
             }
             _ => None,
         });
-        if let Some(command) = reader_command {
+        if self.changes.visible && matches!(action, "open_actions" | "find_action") {
+            // Same read-only transition as Human F3 from the memory viewer.
+            self.changes.visible = false;
+            self.changes.query_input = None;
+        }
+        if action == "find_relations" {
+            let query = query
+                .filter(|q| !q.trim().is_empty())
+                .ok_or("Relation search requires a nonempty query")?;
+            if context.is_some() {
+                return Err("Relation search uses query and exact only".into());
+            }
+            self.changes.find_relations(query, exact);
+            result = json!({"status":"searched","steps":1,"coverage":"current public label/action-label/role/TUI-region matches, historical control discovery through current entrances, and related local observation intervals; paged viewport; temporal not causal"});
+        } else if action == "open_changes" {
+            if query.is_some() || context.is_some() || exact {
+                return Err("Changes uses no query".into());
+            }
+            self.changes.relation_query = None;
+            self.changes.query_input = None;
+            self.changes.visible = true;
+            self.changes.scroll = 0;
+        } else if self.changes.visible {
+            match action {
+                "close_changes" => self.changes.visible = false,
+                "scroll_down" => self.changes.scroll_by(10),
+                "scroll_up" => self.changes.scroll_by(-10),
+                _ => return Err("Close the changes view before other navigation".into()),
+            }
+        } else if let Some(command) = reader_command {
             let ticket = self
                 .runtime
                 .begin(
@@ -201,6 +248,33 @@ impl TuiApplication {
                 "close_commands" => {
                     self.agent_tui_prepare_execution();
                 }
+                "enter_group" => {
+                    let palette = self
+                        .command_palette
+                        .as_mut()
+                        .ok_or("Open the public action directory first")?;
+                    if let Some(entry) = entry {
+                        palette.enter_published_directory(entry)?;
+                    } else if !palette.enter_command_group() {
+                        palette.enter_directory()?;
+                    }
+                }
+                "leave_group" => {
+                    if !self.command_palette.as_mut().is_some_and(|palette| {
+                        palette.leave_directory() || palette.leave_command_group()
+                    }) {
+                        return Err("No current public directory parent".into());
+                    }
+                }
+                "next_page" | "previous_page" => {
+                    if !self
+                        .command_palette
+                        .as_mut()
+                        .is_some_and(|palette| palette.page_results(action == "next_page"))
+                    {
+                        result = json!({"status":"no_progress","steps":0});
+                    }
+                }
                 "next_control" | "previous_control" if self.command_palette.is_some() => {
                     self.command_palette
                         .as_mut()
@@ -262,7 +336,22 @@ impl TuiApplication {
                 }
             }
         }
-        result["version"] = json!("gui2tui.agent.tui-navigation.experimental.v2");
+        result["version"] = json!("gui2tui.agent.tui-navigation.experimental.v4");
+        if action.starts_with("find_")
+            || matches!(action, "open_actions" | "open_commands")
+                && query.is_some_and(|q| !q.trim().is_empty())
+        {
+            let space = match action {
+                "find_control" => "current_built_Human_scene_focusable_labels",
+                "find_action" | "open_actions" => "current_scope_published_public_operations",
+                "find_command" | "open_commands" => "current_public_Human_command_palette",
+                "find_text" => "current_Reader_indexed_public_labels_and_available_text",
+                _ => "current_public_reader_candidates",
+            };
+            result["search_coverage"] = json!({"space":space,"interaction_scope":observed.data["interaction_scope"],
+                "context_filter":context,"exact":exact,"whole_GUI_coverage":false,
+                "not_found_meaning":"No match within this published search space and filters; not proof the GUI lacks the function"});
+        }
         result["action"] = json!(action);
         result["query"] = json!(query);
         result["gui_write"] = json!(false);
@@ -407,14 +496,14 @@ impl TuiApplication {
     }
 
     fn tui_navigation_state(&self) -> Value {
-        json!({"focus":self.focus.current().map(SceneElementId::get),
+        json!({"changes":{"open":self.changes.visible,"scroll":self.changes.scroll,"query":self.changes.relation_query},"focus":self.focus.current().map(SceneElementId::get),
             "region":format!("{:?}",self.active_region),"scroll":self.viewport.offset,
             "reader":self.content_view.as_ref().map(|v|json!({"root":v.root.get(),"position":v.position.get(),
                 "mode":format!("{:?}",v.mode),"line_offset":v.reader_scroll,"query":v.query,
                 "outline_selected":v.outline_selected,"result_selected":v.result_selected})),
             "palette":self.command_palette.as_ref().map(|p|json!({"query":p.query(),
                 "selected":p.selected(),"count":p.entries().len(),
-                "detail_scroll":p.detail_scroll(),
+                "detail_scroll":p.detail_scroll(),"directory_path":p.directory_path_labels(),
                 "label":p.entries().get(p.selected()).map(|e|&e.label)}))})
     }
 
@@ -429,8 +518,9 @@ impl TuiApplication {
         let scopes = &self.scopes;
         let palette = self.command_palette.as_mut().unwrap();
         palette.set_navigation_query(query.to_owned(), context.map(str::to_owned), exact);
+        let suggestions = palette.has_word_suggestions();
         palette.retain_entries(|entry| {
-            matches_current_palette_entry(cache, scopes, entry, query, context, exact)
+            matches_current_palette_entry(cache, scopes, entry, query, context, exact, suggestions)
         });
         let found: Vec<_> = palette
             .entries()
@@ -445,6 +535,11 @@ impl TuiApplication {
             .iter()
             .map(|(_, target, _, label)| json!({"target":target.get(),"label":label}))
             .collect();
+        if suggestions && !found.is_empty() {
+            return json!({"status":"suggested","match_basis":"shared_query_words",
+                "selection_confirmed":false,"steps":0,"matches":matches,
+                "meaning":"Public word-overlap suggestions, not equivalent names or effects; inspect and choose an exact public label"});
+        }
         if found.len() != 1 {
             return json!({"status":if found.is_empty(){"not_found"}else{"ambiguous"},
                 "selection_confirmed":false,"steps":0,"matches":matches});

@@ -1,0 +1,23 @@
+{
+  "id": "t021",
+  "application": "eom",
+  "editor": false,
+  "initial_text": "",
+  "literals": [],
+  "oracle": "toggle",
+  "feature": "toolbar",
+  "image": true,
+  "strict_application_holdout": false,
+  "qualification": "not_yet_run",
+  "goal": "隐藏当前应用的 Toolbar；保持当前 initial-image.png 文件及应用窗口打开。",
+  "oracle_labels": [
+    "Toolbar",
+    "Show Toolbar"
+  ],
+  "desired_checked": false,
+  "launch_argv": [
+    "/usr/bin/eom",
+    "/tmp/MqQUqogw/work2/input/initial-image.png"
+  ],
+  "public_workspace": "/tmp/MqQUqogw/work2/input"
+}

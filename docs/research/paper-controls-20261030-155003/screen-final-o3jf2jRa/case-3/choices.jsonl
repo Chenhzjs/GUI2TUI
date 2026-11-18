@@ -1,0 +1,3 @@
+{"step": 1, "plan": {"kind": "navigate", "action": "find_action", "query": "Toolbar", "context": null, "exact": false}, "usage": [{"input_tokens": 26437, "cached_input_tokens": 22656, "cache_write_input_tokens": 0, "output_tokens": 26, "reasoning_output_tokens": 0}]}
+{"step": 2, "plan": {"kind": "execute", "operation_id": "op-107", "literal_index": null}, "usage": [{"input_tokens": 27464, "cached_input_tokens": 22656, "cache_write_input_tokens": 0, "output_tokens": 21, "reasoning_output_tokens": 0}]}
+{"step": 3, "plan": {"kind": "done", "reason": "当前 Toolbar 的 AX Showing=false，initial-image.png 仍在当前应用窗口中打开。"}, "usage": [{"input_tokens": 28223, "cached_input_tokens": 10368, "cache_write_input_tokens": 0, "output_tokens": 31, "reasoning_output_tokens": 0}]}

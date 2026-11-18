@@ -1,0 +1,264 @@
+[
+  {
+    "case": "case-1",
+    "task": "t006",
+    "arm": "g2t",
+    "before": true,
+    "after": true,
+    "elapsed": 19.69,
+    "plans": [
+      {
+        "kind": "navigate",
+        "action": "find_action",
+        "query": "Word Wrap",
+        "context": null,
+        "exact": false
+      },
+      {
+        "kind": "done",
+        "reason": "“Wrap Lines” 已启用，initial.txt 及其窗口仍打开，且未执行任何编辑操作。"
+      }
+    ],
+    "total_input": 67690,
+    "total_output": 63,
+    "hits": 20736,
+    "miss": 46954,
+    "pct": 30.6,
+    "common_prefix": [
+      {
+        "prev_bytes": 38628,
+        "common_bytes": 38628
+      }
+    ],
+    "actions": [],
+    "fullscreen": [
+      false,
+      false
+    ]
+  },
+  {
+    "case": "case-2",
+    "task": "t006",
+    "arm": "visual",
+    "before": true,
+    "after": true,
+    "elapsed": 18.67,
+    "plans": [
+      {
+        "click": [
+          402,
+          279
+        ]
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "done": true
+      }
+    ],
+    "total_input": 80517,
+    "total_output": 29,
+    "hits": 31104,
+    "miss": 49413,
+    "pct": 38.6,
+    "common_prefix": [
+      {
+        "prev_bytes": 469,
+        "common_bytes": 468
+      },
+      {
+        "prev_bytes": 490,
+        "common_bytes": 489
+      }
+    ],
+    "actions": [],
+    "fullscreen": [
+      false,
+      false
+    ]
+  },
+  {
+    "case": "case-3",
+    "task": "t023",
+    "arm": "visual",
+    "before": false,
+    "after": true,
+    "elapsed": 18.57,
+    "plans": [
+      {
+        "click": [
+          746,
+          403
+        ]
+      },
+      {
+        "key": "F11"
+      },
+      {
+        "done": true
+      }
+    ],
+    "total_input": 80500,
+    "total_output": 30,
+    "hits": 31104,
+    "miss": 49396,
+    "pct": 38.6,
+    "common_prefix": [
+      {
+        "prev_bytes": 461,
+        "common_bytes": 460
+      },
+      {
+        "prev_bytes": 482,
+        "common_bytes": 481
+      }
+    ],
+    "actions": [],
+    "fullscreen": [
+      false,
+      true
+    ]
+  },
+  {
+    "case": "case-4",
+    "task": "t023",
+    "arm": "g2t",
+    "before": false,
+    "after": true,
+    "elapsed": 23.84,
+    "plans": [
+      {
+        "kind": "navigate",
+        "action": "find_action",
+        "query": "Fullscreen",
+        "context": null,
+        "exact": false
+      },
+      {
+        "kind": "execute",
+        "operation_id": "op-120",
+        "literal_index": null
+      },
+      {
+        "kind": "done",
+        "reason": "Fullscreen 已勾选，工具栏和状态栏已隐藏，initial-image.png 仍在当前窗口中打开。"
+      }
+    ],
+    "total_input": 132056,
+    "total_output": 84,
+    "hits": 20736,
+    "miss": 111320,
+    "pct": 15.7,
+    "common_prefix": [
+      {
+        "prev_bytes": 61423,
+        "common_bytes": 61423
+      },
+      {
+        "prev_bytes": 75465,
+        "common_bytes": 75465
+      }
+    ],
+    "actions": [
+      "Fullscreen"
+    ],
+    "fullscreen": [
+      false,
+      true
+    ]
+  },
+  {
+    "case": "case-5",
+    "task": "t021",
+    "arm": "g2t",
+    "before": false,
+    "after": true,
+    "elapsed": 20.49,
+    "plans": [
+      {
+        "kind": "navigate",
+        "action": "find_action",
+        "query": "Toolbar",
+        "context": null,
+        "exact": false
+      },
+      {
+        "kind": "execute",
+        "operation_id": "op-107",
+        "literal_index": null
+      },
+      {
+        "kind": "done",
+        "reason": "工具栏已隐藏，initial-image.png 和应用窗口仍保持打开。"
+      }
+    ],
+    "total_input": 133531,
+    "total_output": 74,
+    "hits": 31104,
+    "miss": 102427,
+    "pct": 23.3,
+    "common_prefix": [
+      {
+        "prev_bytes": 61420,
+        "common_bytes": 61420
+      },
+      {
+        "prev_bytes": 78008,
+        "common_bytes": 78008
+      }
+    ],
+    "actions": [
+      "Toolbar"
+    ],
+    "fullscreen": [
+      false,
+      false
+    ]
+  },
+  {
+    "case": "case-6",
+    "task": "t021",
+    "arm": "visual",
+    "before": false,
+    "after": true,
+    "elapsed": 20.01,
+    "plans": [
+      {
+        "click": [
+          543,
+          369
+        ]
+      },
+      {
+        "click": [
+          573,
+          394
+        ]
+      },
+      {
+        "done": true
+      }
+    ],
+    "total_input": 80586,
+    "total_output": 31,
+    "hits": 31104,
+    "miss": 49482,
+    "pct": 38.6,
+    "common_prefix": [
+      {
+        "prev_bytes": 458,
+        "common_bytes": 457
+      },
+      {
+        "prev_bytes": 479,
+        "common_bytes": 478
+      }
+    ],
+    "actions": [],
+    "fullscreen": [
+      false,
+      false
+    ]
+  }
+]

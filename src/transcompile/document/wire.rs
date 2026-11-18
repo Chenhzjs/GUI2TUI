@@ -53,6 +53,24 @@ fn text_read(read: &TextRead) -> Value {
     }
 }
 
+/// A small read-only fact about the complete public Text payload, not a cache
+/// preview and never an operation or a task-completion claim.
+fn text_fingerprint(read: &TextRead) -> Value {
+    match read {
+        TextRead::Complete(text) => {
+            let digest: String = Sha256::digest(text.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            json!({"status":"complete","algorithm":"sha256-utf8","sha256":digest,
+                "characters":text.chars().count(),"utf8_bytes":text.len(),
+                "source":"public_text_payload","coverage":"whole_accessible_text"})
+        }
+        TextRead::NotRequested => json!({"status":"not_requested"}),
+        TextRead::Unavailable => json!({"status":"unavailable"}),
+    }
+}
+
 fn region(region: &SemanticRegion) -> Value {
     json!({"id":region.id.get(), "kind":region.kind.to_string(),
         "source_nodes":region.source_nodes.iter().map(|id|id.get()).collect::<Vec<_>>(),
@@ -138,6 +156,26 @@ pub fn operation_label(doc: &TuiDocument, target: RuntimeNodeId) -> Value {
     data
 }
 
+fn text_default_attributes(doc: &TuiDocument, source: RuntimeNodeId) -> Value {
+    let (status, attributes) = match doc.metadata_reads.get(&source) {
+        Some(MetadataRead::Known(probe)) => match &probe.text_default_attributes {
+            Some(attributes) => ("known", json!(attributes)),
+            None if probe
+                .unavailable_fields
+                .contains(&"text_default_attributes") =>
+            {
+                ("unavailable", Value::Null)
+            }
+            None if !probe.text_interface => ("not_exposed", Value::Null),
+            None => ("not_requested", Value::Null),
+        },
+        Some(MetadataRead::Unavailable) => ("unavailable", Value::Null),
+        _ => ("not_requested", Value::Null),
+    };
+    json!({"status":status,"source":"public_atspi_text_default_attributes",
+        "coverage":"object_defaults_only","attributes":attributes})
+}
+
 pub fn to_agent_document(doc: &TuiDocument) -> Value {
     let mut boundaries = BTreeMap::<String, Value>::new();
     let relations: Vec<_> = doc.relations.iter().map(|(source,state)| {
@@ -163,7 +201,22 @@ pub fn to_agent_document(doc: &TuiDocument) -> Value {
         }
         row
     }).collect();
-    let nodes: Vec<_> = doc.nodes.values().map(|node|json!({
+    let nodes: Vec<_> = doc.nodes.values().map(|node| {
+        let (checked_status, checked_value) = if node.text_input_kind == Some(crate::semantic::TextInputKind::Password) {
+            ("redacted", None)
+        } else if doc.boundary_nodes.contains(&node.runtime_id) {
+            ("not_exposed", None)
+        } else {
+            crate::semantic::checked_state_readback(&node.role, &node.states, &node.truncations)
+        };
+        let (showing_status, showing_value) = if node.text_input_kind == Some(crate::semantic::TextInputKind::Password) {
+            ("redacted", None)
+        } else if doc.boundary_nodes.contains(&node.runtime_id) {
+            ("not_exposed", None)
+        } else {
+            crate::semantic::showing_state_readback(&node.states, &node.truncations, &node.debug.interfaces)
+        };
+        let mut row = json!({
         "id":node.runtime_id.get(),"parent":node.parent.map(|id|id.get()),
         "children":node.children.iter().map(|id|id.get()).collect::<Vec<_>>(),"index_in_parent":node.index_in_parent,
         "role":node.role.to_string(),"native_role":node.debug.atspi_role,"label":node.name,"description":node.description,
@@ -178,6 +231,10 @@ pub fn to_agent_document(doc: &TuiDocument) -> Value {
         "boundary_only":doc.boundary_nodes.contains(&node.runtime_id),
         "text_input_kind":node.text_input_kind.map(|k|format!("{k:?}")),
         "states":node.states.iter().map(|s|format!("{s:?}")).collect::<Vec<_>>(),
+        "checked_state":{"status":checked_status,"value":checked_value,"source":"public_atspi_states",
+            "meaning":"Checked state only; independent of text value, action acceptance and task completion"},
+        "showing_state":{"status":showing_status,"value":showing_value,"source":"public_atspi_states",
+            "meaning":"AX Showing of this exact source; not screenshot visibility, occlusion, action effect or task completion"},
         "interfaces":node.debug.interfaces,"capabilities":node.capabilities.iter().map(|c|format!("{c:?}")).collect::<Vec<_>>(),
         "actions":node.actions.iter().map(|a|json!({"name":a.name,"advertised_index":a.index,"description":a.description,"keybinding":a.keybinding,
             "name_ambiguous":node.actions.iter().filter(|peer|peer.name==a.name).count()!=1})).collect::<Vec<_>>(),
@@ -189,7 +246,20 @@ pub fn to_agent_document(doc: &TuiDocument) -> Value {
             crate::semantic::TreeTruncation::ReadFailure{operation,..}=>json!({"kind":"read_failure","operation":operation})
         }).collect::<Vec<_>>(),
         "geometry":node.debug.geometry.as_ref().map(|g|json!({"x":g.x,"y":g.y,"width":g.width,"height":g.height,"authority":"presentation_evidence_only"}))
-    })).collect();
+        });
+        if node.debug.interfaces.iter().any(|interface| interface == "Text") {
+            row["text_default_attributes"] = text_default_attributes(doc, node.runtime_id);
+        }
+        if let Some(read) = doc.text_reads.get(&node.runtime_id) {
+            row["text_fingerprint"] = if doc.boundary_nodes.contains(&node.runtime_id)
+                || node.text_input_kind == Some(crate::semantic::TextInputKind::Password) {
+                json!({"status":"redacted"})
+            } else {
+                text_fingerprint(read)
+            };
+        }
+        row
+    }).collect();
     let operations: Vec<_> = doc
         .operations
         .iter()
@@ -251,7 +321,8 @@ pub fn to_agent_document(doc: &TuiDocument) -> Value {
         "document_probes":doc.metadata_reads.iter().map(|(source,read)|json!({"source":source.get(),"read":match read{
             MetadataRead::Unknown=>json!({"status":"unknown"}),MetadataRead::Unavailable=>json!({"status":"unavailable"}),
             MetadataRead::Known(p)=>json!({"status":"queried","unavailable_fields":p.unavailable_fields,"document_interface":p.document_interface,"text_interface":p.text_interface,"hypertext_interface":p.hypertext_interface,
-                "locale":p.locale,"current_page":p.current_page,"page_count":p.page_count,"attributes":p.attributes,"character_count":p.character_count,"hyperlink_count":p.hyperlink_count})
+                "locale":p.locale,"current_page":p.current_page,"page_count":p.page_count,"attributes":p.attributes,
+                "text_default_attributes":text_default_attributes(doc,*source),"character_count":p.character_count,"hyperlink_count":p.hyperlink_count})
         }})).collect::<Vec<_>>(),
         "value_domains":doc.value_domains.iter().map(|(source,domain)|json!({"source":source.get(),"domain":parameter_domain(&ParameterDomain::Number(domain.clone()))})).collect::<Vec<_>>(),
         "nodes":nodes,"relations":relations,"boundary_references":boundaries.values().collect::<Vec<_>>(),

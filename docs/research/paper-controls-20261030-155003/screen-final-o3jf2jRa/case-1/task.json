@@ -1,0 +1,30 @@
+{
+  "id": "t006",
+  "application": "featherpad",
+  "editor": true,
+  "initial_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+  "literals": [],
+  "oracle": "toggle",
+  "feature": "wrap",
+  "image": false,
+  "strict_application_holdout": false,
+  "qualification": "not_yet_run",
+  "goal": "启用当前应用的 Word Wrap；保持当前 initial.txt 正文逐字不变且文档和窗口打开。",
+  "oracle_labels": [
+    "Word Wrap",
+    "Wrap Lines",
+    "Line Wrapping"
+  ],
+  "desired_checked": true,
+  "initial_public_text": "Draft memorandum.\nPublic paragraph 1: ordinary notes and reversible interface settings.\nPublic paragraph 2: ordinary notes and reversible interface settings.\nPublic paragraph 3: ordinary notes and reversible interface settings.\nPublic paragraph 4: ordinary notes and reversible interface settings.\nPublic paragraph 5: ordinary notes and reversible interface settings.\nPublic paragraph 6: ordinary notes and reversible interface settings.\nPublic paragraph 7: ordinary notes and reversible interface settings.\nPublic paragraph 8: ordinary notes and reversible interface settings.\nPublic paragraph 9: ordinary notes and reversible interface settings.\nPublic paragraph 10: ordinary notes and reversible interface settings.\nPublic paragraph 11: ordinary notes and reversible interface settings.\nPublic paragraph 12: ordinary notes and reversible interface settings.\nPublic paragraph 13: ordinary notes and reversible interface settings.\nPublic paragraph 14: ordinary notes and reversible interface settings.\nPublic paragraph 15: ordinary notes and reversible interface settings.\nPublic paragraph 16: ordinary notes and reversible interface settings.\nPublic paragraph 17: ordinary notes and reversible interface settings.\nPublic paragraph 18: ordinary notes and reversible interface settings.\nPublic paragraph 19: ordinary notes and reversible interface settings.\nPublic paragraph 20: ordinary notes and reversible interface settings.\nPublic paragraph 21: ordinary notes and reversible interface settings.\nFinal public marker 731.\n",
+  "initial_public_text_source": {
+    "snapshot": "/Users/chenhz/Documents/GUI2TUI/docs/research/paper-controls-20261030-155003/qualification-v2/cases/c006/before-AX.json",
+    "sha256": "9f78aaaf1b7db16d128aba006fa5fbc01feae86fc1620489d889d217c6fe7c14",
+    "exact_public_characters": 1525
+  },
+  "launch_argv": [
+    "/usr/bin/featherpad",
+    "/tmp/MqQUqogw/work0/input/initial.txt"
+  ],
+  "public_workspace": "/tmp/MqQUqogw/work0/input"
+}
