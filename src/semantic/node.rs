@@ -5,17 +5,49 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use thiserror::Error;
 
 const NODE_ID_PREFIX: &str = "atspi1_";
+const MAC_AX_ID_PREFIX: &str = "macax1_";
+const WINDOWS_UIA_ID_PREFIX: &str = "winuia1_";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BackendLocator {
-    bus_name: String,
-    object_path: String,
+pub struct BackendLocator(BackendLocatorKind);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum BackendLocatorKind {
+    Atspi {
+        bus_name: String,
+        object_path: String,
+    },
+    MacAx(MacAxLocator),
+    WindowsUia(WindowsUiaLocator),
+}
+
+/// Identity assigned by one macOS Accessibility backend session. Resolving an
+/// element also requires the owning backend's live registry of AX objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MacAxLocator {
+    pub process_id: i32,
+    pub process_start: u64,
+    pub session: u64,
+    pub element: u64,
+}
+
+/// A UI Automation locator scoped to a live backend, process incarnation and
+/// exact top-level window. The element token belongs to the backend registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WindowsUiaLocator {
+    pub process_id: u32,
+    pub process_start: u64,
+    pub window: u64,
+    pub session: u64,
+    pub element: u64,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BackendLocatorError {
     #[error("node ID must start with '{NODE_ID_PREFIX}'")]
     MissingPrefix,
+    #[error("native Accessibility node IDs are local to the owning backend session")]
+    SessionLocal,
     #[error("node ID payload is not valid URL-safe Base64")]
     InvalidBase64,
     #[error("node ID payload is not valid UTF-8")]
@@ -30,26 +62,85 @@ pub enum BackendLocatorError {
 
 impl BackendLocator {
     pub fn new(bus_name: impl Into<String>, object_path: impl Into<String>) -> Self {
-        Self {
+        Self(BackendLocatorKind::Atspi {
             bus_name: bus_name.into(),
             object_path: object_path.into(),
+        })
+    }
+
+    pub fn macos_ax(identity: MacAxLocator) -> Self {
+        Self(BackendLocatorKind::MacAx(identity))
+    }
+
+    pub fn windows_uia(identity: WindowsUiaLocator) -> Self {
+        Self(BackendLocatorKind::WindowsUia(identity))
+    }
+
+    pub fn as_atspi(&self) -> Option<(&str, &str)> {
+        match &self.0 {
+            BackendLocatorKind::Atspi {
+                bus_name,
+                object_path,
+            } => Some((bus_name, object_path)),
+            BackendLocatorKind::MacAx(_) | BackendLocatorKind::WindowsUia(_) => None,
         }
     }
 
-    pub fn bus_name(&self) -> &str {
-        &self.bus_name
+    pub fn as_macos_ax(&self) -> Option<MacAxLocator> {
+        match self.0 {
+            BackendLocatorKind::Atspi { .. } | BackendLocatorKind::WindowsUia(_) => None,
+            BackendLocatorKind::MacAx(identity) => Some(identity),
+        }
     }
 
+    pub fn as_windows_uia(&self) -> Option<WindowsUiaLocator> {
+        match self.0 {
+            BackendLocatorKind::WindowsUia(identity) => Some(identity),
+            BackendLocatorKind::Atspi { .. } | BackendLocatorKind::MacAx(_) => None,
+        }
+    }
+
+    /// AT-SPI-only access. Shared code should use `as_atspi` if it needs a
+    /// D-Bus address for a locator of unknown origin.
+    pub fn bus_name(&self) -> &str {
+        self.as_atspi().expect("AT-SPI locator required").0
+    }
+
+    /// AT-SPI-only access. See `as_atspi` for mixed-backend code.
     pub fn object_path(&self) -> &str {
-        &self.object_path
+        self.as_atspi().expect("AT-SPI locator required").1
     }
 
     pub fn encode(&self) -> String {
-        let raw = format!("{}\0{}", self.bus_name, self.object_path);
-        format!("{NODE_ID_PREFIX}{}", URL_SAFE_NO_PAD.encode(raw))
+        match &self.0 {
+            BackendLocatorKind::Atspi {
+                bus_name,
+                object_path,
+            } => {
+                let raw = format!("{bus_name}\0{object_path}");
+                format!("{NODE_ID_PREFIX}{}", URL_SAFE_NO_PAD.encode(raw))
+            }
+            BackendLocatorKind::MacAx(identity) => format!(
+                "{MAC_AX_ID_PREFIX}{:x}_{:x}_{:x}_{:x}",
+                identity.process_id, identity.process_start, identity.session, identity.element
+            ),
+            BackendLocatorKind::WindowsUia(identity) => format!(
+                "{WINDOWS_UIA_ID_PREFIX}{:x}_{:x}_{:x}_{:x}_{:x}",
+                identity.process_id,
+                identity.process_start,
+                identity.window,
+                identity.session,
+                identity.element
+            ),
+        }
     }
 
+    /// Decode an AT-SPI address supplied through the existing inspector wire
+    /// format. Native IDs are display references owned by their live backend.
     pub fn decode(encoded: &str) -> Result<Self, BackendLocatorError> {
+        if encoded.starts_with(MAC_AX_ID_PREFIX) || encoded.starts_with(WINDOWS_UIA_ID_PREFIX) {
+            return Err(BackendLocatorError::SessionLocal);
+        }
         let payload = encoded
             .strip_prefix(NODE_ID_PREFIX)
             .ok_or(BackendLocatorError::MissingPrefix)?;
@@ -79,7 +170,7 @@ impl fmt::Display for BackendLocator {
 /// Compact identity assigned while building one semantic snapshot.
 ///
 /// Runtime IDs are suitable for focus, renderer state, and hit testing. They are
-/// deliberately regenerated on refresh and cannot be used to locate AT-SPI objects.
+/// deliberately regenerated on refresh and cannot address backend objects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RuntimeNodeId(u64);
 
@@ -458,8 +549,76 @@ mod tests {
     fn backend_locator_round_trip() {
         let id = BackendLocator::new(":1.42", "/org/a11y/atspi/accessible/17");
         let encoded = id.encode();
-        assert!(!encoded.contains('/'));
+        assert_eq!(
+            encoded,
+            "atspi1_OjEuNDIAL29yZy9hMTF5L2F0c3BpL2FjY2Vzc2libGUvMTc"
+        );
         assert_eq!(BackendLocator::decode(&encoded).unwrap(), id);
+    }
+
+    #[test]
+    fn macos_locator_preserves_session_and_process_identity() {
+        let identity = MacAxLocator {
+            process_id: 20,
+            process_start: 1234,
+            session: 1,
+            element: 2,
+        };
+        let locator = BackendLocator::macos_ax(identity);
+        assert_eq!(locator.as_macos_ax(), Some(identity));
+        assert_eq!(locator.as_atspi(), None);
+        assert_eq!(
+            BackendLocator::decode(&locator.encode()),
+            Err(BackendLocatorError::SessionLocal)
+        );
+        for other in [
+            MacAxLocator {
+                process_start: 1235,
+                ..identity
+            },
+            MacAxLocator {
+                session: 2,
+                ..identity
+            },
+        ] {
+            let other = BackendLocator::macos_ax(other);
+            assert_ne!(locator, other);
+            assert_ne!(locator.encode(), other.encode());
+        }
+    }
+
+    #[test]
+    fn windows_locator_is_scoped_to_process_window_and_session() {
+        let identity = WindowsUiaLocator {
+            process_id: 7,
+            process_start: 8,
+            window: 9,
+            session: 10,
+            element: 11,
+        };
+        let locator = BackendLocator::windows_uia(identity);
+        assert_eq!(locator.as_windows_uia(), Some(identity));
+        assert_eq!(locator.as_atspi(), None);
+        assert_eq!(
+            BackendLocator::decode(&locator.encode()),
+            Err(BackendLocatorError::SessionLocal)
+        );
+        for other in [
+            WindowsUiaLocator {
+                process_start: 18,
+                ..identity
+            },
+            WindowsUiaLocator {
+                window: 19,
+                ..identity
+            },
+            WindowsUiaLocator {
+                session: 20,
+                ..identity
+            },
+        ] {
+            assert_ne!(locator, BackendLocator::windows_uia(other));
+        }
     }
 
     #[test]

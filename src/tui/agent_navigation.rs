@@ -1,6 +1,6 @@
 //! Bounded local navigation over the existing Human TUI. Never activates a GUI.
 use super::*;
-use crate::transcompile::command::{matches_public_text as matches_text, shares_query_word};
+use crate::transcompile::command::matches_public_text as matches_text;
 use crate::transcompile::document;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -43,14 +43,7 @@ fn matches_current_palette_entry(
         node.name.as_deref(),
         query,
         exact,
-    ) || (suggestions
-        && !exact
-        && (shares_query_word(&entry.label, query)
-            || shares_query_word(&entry.title, query)
-            || node
-                .name
-                .as_deref()
-                .is_some_and(|name| shares_query_word(name, query)))))
+    ) || (suggestions && !exact && entry.is_query_suggestion()))
         && context.is_none_or(|q| {
             matches_text(&entry.label, q, false) || matches_text(&entry.title, q, false)
         })
@@ -536,9 +529,9 @@ impl TuiApplication {
             .map(|(_, target, _, label)| json!({"target":target.get(),"label":label}))
             .collect();
         if suggestions && !found.is_empty() {
-            return json!({"status":"suggested","match_basis":"shared_query_words",
+            return json!({"status":"suggested","match_basis":palette.match_basis(),
                 "selection_confirmed":false,"steps":0,"matches":matches,
-                "meaning":"Public word-overlap suggestions, not equivalent names or effects; inspect and choose an exact public label"});
+                "meaning":"Public search suggestions; inspect the displayed source and choose a current binding."});
         }
         if found.len() != 1 {
             return json!({"status":if found.is_empty(){"not_found"}else{"ambiguous"},

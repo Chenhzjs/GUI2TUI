@@ -1,8 +1,11 @@
 //! Explicit, user-owned GUI launchers. Programs and arguments are always
 //! passed directly to `exec`; shell command strings are intentionally absent.
 
-use std::{process::Stdio, time::Duration};
+#[cfg(not(windows))]
+use std::process::Stdio;
+use std::time::Duration;
 
+#[cfg(not(windows))]
 use crate::backend::AtspiBackend;
 
 use super::config::LauncherConfig;
@@ -16,6 +19,7 @@ pub struct LaunchOutcome {
     pub discovered_name: bool,
 }
 
+#[cfg(unix)]
 pub fn validate_program(program: &str) -> Result<std::path::PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -44,6 +48,34 @@ pub fn validate_program(program: &str) -> Result<std::path::PathBuf, String> {
     Ok(resolved)
 }
 
+#[cfg(windows)]
+pub fn validate_program(program: &str) -> Result<std::path::PathBuf, String> {
+    let path = std::path::Path::new(program);
+    let executable = match path.extension().and_then(std::ffi::OsStr::to_str) {
+        None if path.extension().is_none() => path.with_extension("exe"),
+        Some(extension) if extension.eq_ignore_ascii_case("exe") => path.to_owned(),
+        _ => {
+            return Err(format!(
+                "Program '{program}' must be a direct Windows executable (.exe)"
+            ));
+        }
+    };
+    if path.components().count() > 1 || path.has_root() {
+        return executable
+            .is_file()
+            .then_some(executable)
+            .ok_or_else(|| format!("Executable '{program}' was not found"));
+    }
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|directory| directory.join(&executable))
+                .find(|candidate| candidate.is_file())
+        })
+        .ok_or_else(|| format!("Executable '{program}' was not found in PATH"))
+}
+
+#[cfg(not(windows))]
 pub async fn ensure_running(
     launcher_id: &str,
     launcher: &LauncherConfig,
@@ -184,6 +216,24 @@ pub async fn ensure_running(
     }
 }
 
+#[cfg(windows)]
+const WINDOWS_LAUNCH_UNAVAILABLE: &str = "Saved launchers use Linux AT-SPI. Open the application in Windows and select it from the GUI2TUI application list.";
+
+#[cfg(windows)]
+pub async fn ensure_running(
+    _launcher_id: &str,
+    _launcher: &LauncherConfig,
+    _backend_timeout: Duration,
+) -> Result<LaunchOutcome, String> {
+    Err(WINDOWS_LAUNCH_UNAVAILABLE.into())
+}
+
+#[cfg(windows)]
+pub fn validate_launch_environment(_program: &str) -> Result<(), String> {
+    Err(WINDOWS_LAUNCH_UNAVAILABLE.into())
+}
+
+#[cfg(not(windows))]
 pub fn validate_launch_environment(program: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -241,11 +291,12 @@ async fn request_session_accessibility() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 async fn request_session_accessibility() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(not(windows), test))]
 fn find_match<'a>(
     names: impl Iterator<Item = &'a str>,
     selector: &str,

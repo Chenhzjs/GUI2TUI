@@ -1,7 +1,7 @@
 //! Development JSON-lines interface. One persistent runtime owns all authority.
-use clap::Parser;
+use clap::{ArgGroup, Parser};
 use gui2tui::{
-    backend::{AtspiBackend, BootstrapStrategy, InspectOptions},
+    backend::{AtspiBackend, BootstrapStrategy, DesktopBackend, InspectOptions},
     product::headless::{SessionChoice, select_at_process_start},
     semantic::BackendLocator,
     transcompile::PresentationMode,
@@ -16,7 +16,10 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(about = "Development Accessibility observation and exact-operation JSONL bridge")]
+#[command(
+    about = "Development Accessibility observation and exact-operation JSONL bridge",
+    group(ArgGroup::new("application_selection").required(true))
+)]
 struct Cli {
     /// Opt-in private relation archive, shared with Human/Agent. No automatic exploration.
     #[arg(long, requires = "relation_context")]
@@ -24,15 +27,19 @@ struct Cli {
     /// Explicit environment/version namespace; change it when requalifying history.
     #[arg(long, requires = "relation_store")]
     relation_context: Option<String>,
-    #[arg(long, required_unless_present = "application_id")]
+    #[arg(long, group = "application_selection")]
     app: Option<String>,
-    /// Exact public application identity; never rebind by application name.
-    #[arg(long, conflicts_with = "app", required_unless_present = "app", value_parser = parse_application_id)]
+    /// Exact AT-SPI application identity; never rebind by application name.
+    #[arg(long, group = "application_selection", value_parser = parse_application_id)]
     application_id: Option<BackendLocator>,
+    /// Exact macOS process incarnation in decimal PID:START format.
+    #[cfg(target_os = "macos")]
+    #[arg(long, group = "application_selection", value_parser = parse_macos_app_process)]
+    macos_app_process: Option<MacApplicationProcess>,
     /// Explicit experimental Human spatial TUI projection; full exports remain available.
     #[arg(long)]
     spatial_tui: bool,
-    /// Independent sibling metadata reads; never limits exported nodes.
+    /// Independent AT-SPI sibling metadata reads; never limits exported nodes.
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..=32))]
     ax_read_concurrency: u16,
     /// Optional shared research organization; does not change facts or authority.
@@ -51,6 +58,49 @@ struct Cli {
 }
 fn parse_application_id(value: &str) -> Result<BackendLocator, String> {
     BackendLocator::decode(value).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MacApplicationProcess {
+    pid: i32,
+    start: u64,
+}
+
+#[cfg(target_os = "macos")]
+fn parse_macos_app_process(value: &str) -> Result<MacApplicationProcess, String> {
+    let invalid = "Expected a positive macOS process ID and start stamp as PID:START";
+    let (pid, start) = value.split_once(':').ok_or(invalid)?;
+    let pid = pid.parse::<i32>().map_err(|_| invalid)?;
+    let start = start.parse::<u64>().map_err(|_| invalid)?;
+    if pid <= 0 || start == 0 {
+        return Err(invalid.into());
+    }
+    Ok(MacApplicationProcess { pid, start })
+}
+
+#[cfg(target_os = "macos")]
+fn select_macos_app_process(
+    applications: &[gui2tui::backend::ApplicationRef],
+    process: MacApplicationProcess,
+) -> io::Result<&gui2tui::backend::ApplicationRef> {
+    let mut matches = applications.iter().filter(|application| {
+        application
+            .backend_locator
+            .as_macos_ax()
+            .is_some_and(|locator| {
+                locator.process_id == process.pid && locator.process_start == process.start
+            })
+    });
+    let application = matches
+        .next()
+        .ok_or_else(|| io::Error::other("Exact macOS application process is no longer present"))?;
+    if matches.next().is_some() {
+        return Err(io::Error::other(
+            "Exact macOS application process is ambiguous",
+        ));
+    }
+    Ok(application)
 }
 
 #[cfg(test)]
@@ -76,6 +126,43 @@ mod exact_application_tests {
         assert!(Cli::try_parse_from(["gui2tui-agent", "--application-id", "invalid"]).is_err());
         assert!(Cli::try_parse_from(["gui2tui-agent"]).is_err());
         assert!(Cli::try_parse_from(["gui2tui-agent", "--app", "current public name"]).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_handoff_selects_only_the_exact_process_incarnation() {
+        use gui2tui::{backend::ApplicationRef, semantic::MacAxLocator};
+
+        let args = ["gui2tui-agent", "--macos-app-process", "42:1234"];
+        let process = Cli::try_parse_from(args)
+            .unwrap()
+            .macos_app_process
+            .unwrap();
+        assert!(Cli::try_parse_from(args.into_iter().chain(["--app", "Editor"])).is_err());
+        assert!(Cli::try_parse_from(["gui2tui-agent", "--macos-app-process", "42:0"]).is_err());
+
+        let application = ApplicationRef {
+            index: 1,
+            name: "Editor".into(),
+            backend_locator: BackendLocator::macos_ax(MacAxLocator {
+                process_id: 42,
+                process_start: 1234,
+                session: 7,
+                element: 3,
+            }),
+        };
+        assert_eq!(
+            select_macos_app_process(std::slice::from_ref(&application), process)
+                .unwrap()
+                .backend_locator,
+            application.backend_locator,
+        );
+        let restarted = MacApplicationProcess {
+            start: 1235,
+            ..process
+        };
+        assert!(select_macos_app_process(std::slice::from_ref(&application), restarted).is_err());
+        assert!(select_macos_app_process(&[application.clone(), application], process).is_err());
     }
 }
 #[derive(Deserialize)]
@@ -144,51 +231,54 @@ fn main() -> Result<(), Box<dyn Error>> {
     tokio::runtime::Runtime::new()?.block_on(run(cli))
 }
 async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
-    let backend = AtspiBackend::connect(Duration::from_millis(cli.timeout_ms))
-        .await?
-        .with_tree_read_concurrency(usize::from(cli.ax_read_concurrency));
+    let timeout = Duration::from_millis(cli.timeout_ms);
+    let backend = if cfg!(target_os = "macos") && cli.application_id.is_none() {
+        DesktopBackend::connect(timeout).await?
+    } else {
+        AtspiBackend::connect(timeout)
+            .await?
+            .with_tree_read_concurrency(usize::from(cli.ax_read_concurrency))
+            .into()
+    };
     let options = InspectOptions {
         verbose: false,
         max_depth: cli.max_depth,
         max_nodes: cli.max_nodes,
     };
-    let mut app = if let Some(locator) = cli.application_id {
-        let selected = backend
-            .applications()
-            .await?
-            .into_iter()
-            .find(|application| application.backend_locator == locator)
+    let applications = backend.applications().await?;
+    let selected = if let Some(locator) = cli.application_id.as_ref() {
+        applications
+            .iter()
+            .find(|application| &application.backend_locator == locator)
             .ok_or_else(|| {
                 io::Error::other("Exact application is no longer present; no name rebinding")
-            })?;
-        TuiApplication::new_selected(
-            backend,
-            selected,
-            options,
-            Duration::from_millis(500),
-            BootstrapStrategy::Walk,
-            2048,
-            PresentationMode::Transcompiled,
-            cli.spatial_tui,
-            (120, 40),
-            false,
-        )
-        .await?
+            })?
+    } else if let Some(name) = cli.app.as_deref() {
+        DesktopBackend::select_application(&applications, Some(name), None)?
     } else {
-        TuiApplication::new(
-            backend,
-            cli.app.expect("validated application selector"),
-            options,
-            Duration::from_millis(500),
-            BootstrapStrategy::Walk,
-            2048,
-            PresentationMode::Transcompiled,
-            cli.spatial_tui,
-            (120, 40),
-            false,
-        )
-        .await?
+        #[cfg(target_os = "macos")]
+        {
+            let process = cli
+                .macos_app_process
+                .ok_or_else(|| io::Error::other("Expected an explicit application selection"))?;
+            select_macos_app_process(&applications, process)?
+        }
+        #[cfg(not(target_os = "macos"))]
+        return Err(io::Error::other("Expected an explicit application selection").into());
     };
+    let mut app = TuiApplication::new_selected(
+        backend,
+        selected.clone(),
+        options,
+        Duration::from_millis(500),
+        BootstrapStrategy::Walk,
+        2048,
+        PresentationMode::Transcompiled,
+        cli.spatial_tui,
+        (120, 40),
+        false,
+    )
+    .await?;
     app.configure_decision_annotations(cli.decision_annotations);
     if let Some(path) = &cli.relation_store {
         app.configure_relation_store(path, cli.relation_context.as_deref().unwrap())

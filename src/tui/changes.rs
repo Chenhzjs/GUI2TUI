@@ -32,6 +32,7 @@ pub struct Changes {
     effect_search_blocked: bool,
     owner: Option<String>,
     context: Vec<String>,
+    pub(crate) receipts: Vec<String>,
     inspection: BTreeMap<String, Vec<String>>,
     namespace: Option<String>,
     scopes: BTreeMap<String, (u64, BTreeMap<String, PublicSource>)>,
@@ -73,6 +74,7 @@ impl Changes {
             document.observation.session, document.observation.generation
         );
         if self.namespace.as_ref() != Some(&namespace) {
+            self.receipts.clear();
             self.effect_history.clear();
             self.effect_search_blocked = false;
             self.graph = graph::ObservationGraph::default();
@@ -104,6 +106,7 @@ impl Changes {
         {
             self.experience = experience::Experience::default();
             self.effect_history.clear();
+            self.receipts.clear();
             self.effect_search_blocked = true;
             if self.store.take().is_some() {
                 self.storage_error = Some(
@@ -431,6 +434,20 @@ impl Changes {
         self.previous = sources;
     }
 
+    /// Scope and text come from the same redacted public projection as F8.
+    pub(crate) fn target_description(&self, locator: &str) -> Option<(&str, &str)> {
+        if self.effect_search_blocked {
+            return None;
+        }
+        let description = self
+            .previous
+            .get(locator)?
+            .facts
+            .get("description")?
+            .as_str()?;
+        Some((self.owner.as_deref()?, description))
+    }
+
     pub fn begin_operation(&mut self, locator: &str, name: &str) -> Result<usize, String> {
         let id = self.graph.begin(locator, name);
         if let Err(error) = self.persist() {
@@ -519,22 +536,25 @@ impl Changes {
     pub(crate) fn inline_source_refs(&self, area: ratatui::layout::Rect) -> Vec<Value> {
         let top = self.content_area(area).height;
         let available = usize::from(area.height.saturating_sub(top).saturating_sub(2));
-        self.rows.iter()
+        self.rows
+            .iter()
             .filter(|(_, line)| !line.contains(" · states:"))
-            .take(available.saturating_sub(self.context.len()))
+            .take(available.saturating_sub(self.context.len() + self.receipts.len()))
             .enumerate()
             .filter_map(|(index, (id, _))| {
                 let source = self.previous.get(id)?;
                 let queries = self.inspection.get(id)?;
                 Some(serde_json::json!({
-                    "row":usize::from(top) + 1 + self.context.len() + index,
+                    "row":usize::from(top) + 1 + self.receipts.len() + self.context.len() + index,
                     "label":source.label, "find_action_exact":queries
                 }))
-            }).collect()
+            })
+            .collect()
     }
 
     fn inline_lines(&self) -> Vec<String> {
-        let mut lines = self.context.clone();
+        let mut lines = self.receipts.clone();
+        lines.extend(self.context.iter().cloned());
         lines.extend(
             self.rows
                 .iter()
@@ -582,7 +602,7 @@ impl Changes {
             .map(|(a, b)| format!("{a}→{b}"))
             .unwrap_or_default();
         let title = format!(
-            "Feedback {shown}/{} · {interval} · F8 changes · effect unconfirmed",
+            "Feedback {shown}/{} · {interval} · F8 changes",
             summary.len()
         );
         let lines: Vec<ratatui::text::Line<'_>> = summary
@@ -744,6 +764,7 @@ impl Changes {
             "Effect search: / then role:<public-role> showing:false or checked:true; historical cross-scope clues only.".into(),
             "Observed differences; causality and task completion are unconfirmed.".into(),
             "Partial/missing reads remain unknown. Use F3 public actions to inspect current operations.".into()];
+        lines.extend(self.receipts.iter().cloned());
         if let Some((before, after)) = self.interval {
             lines.push(format!(
                 "Latest changed public-update interval {before} -> {after}; current update {}",

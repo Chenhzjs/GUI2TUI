@@ -4,11 +4,9 @@
 //! startup, before Tokio or any D-Bus client is constructed.
 
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum SessionChoice {
@@ -27,6 +25,7 @@ pub enum SessionTopology {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionSelectionSource {
     Explicit,
+    PlatformDefault,
     EnvironmentOptOut,
     NoDescriptor,
     ManagedDescriptor,
@@ -54,6 +53,10 @@ impl SessionSelection {
                 SessionTopology::CurrentDesktop => "explicit --session desktop",
                 SessionTopology::ManagedHeadless => "explicit --session managed",
             },
+            SessionSelectionSource::PlatformDefault if cfg!(windows) => {
+                "default Windows desktop session"
+            }
+            SessionSelectionSource::PlatformDefault => "default macOS desktop session",
             SessionSelectionSource::EnvironmentOptOut => {
                 "compatible default; managed attachment disabled by environment"
             }
@@ -92,6 +95,7 @@ pub fn state_root_from(
     Ok(base.join("gui2tui/headless"))
 }
 
+#[cfg(unix)]
 pub fn state_root() -> Result<PathBuf, String> {
     state_root_from(
         std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
@@ -99,10 +103,16 @@ pub fn state_root() -> Result<PathBuf, String> {
     )
 }
 
+#[cfg(windows)]
+pub fn state_root() -> Result<PathBuf, String> {
+    Err(WINDOWS_MANAGED_UNSUPPORTED.into())
+}
+
 pub fn descriptor_path() -> Result<PathBuf, String> {
     Ok(state_root()?.join("session.json"))
 }
 
+#[cfg(unix)]
 fn verify_private(path: &Path, directory: bool) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|_| "Cannot inspect managed session storage".to_owned())?;
@@ -135,6 +145,7 @@ fn linux_process_is_zombie(status: &[u8]) -> bool {
     })
 }
 
+#[cfg(unix)]
 pub fn load() -> Result<Option<ManagedSession>, String> {
     let descriptor = descriptor_path()?;
     if !descriptor.exists() {
@@ -187,6 +198,15 @@ pub fn load() -> Result<Option<ManagedSession>, String> {
     Ok(Some(session))
 }
 
+#[cfg(windows)]
+const WINDOWS_MANAGED_UNSUPPORTED: &str =
+    "Managed Headless sessions require Linux. Use `--session desktop` on Windows.";
+
+#[cfg(windows)]
+pub fn load() -> Result<Option<ManagedSession>, String> {
+    Err(WINDOWS_MANAGED_UNSUPPORTED.into())
+}
+
 fn apply_desktop() {
     // Keep explicit/default selection stable for private libexec children. This
     // is a process-local environment change and never modifies the caller's
@@ -197,6 +217,7 @@ fn apply_desktop() {
     }
 }
 
+#[cfg(not(any(target_os = "macos", windows)))]
 fn apply_managed(session: ManagedSession) {
     unsafe {
         std::env::remove_var("GUI2TUI_NO_MANAGED_SESSION");
@@ -216,6 +237,28 @@ fn apply_managed(session: ManagedSession) {
 /// # Safety invariant
 /// Call this before constructing a Tokio runtime or starting any threads.
 pub fn select_at_process_start(choice: Option<SessionChoice>) -> Result<SessionSelection, String> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let source = match choice {
+            Some(SessionChoice::Desktop) => SessionSelectionSource::Explicit,
+            Some(SessionChoice::Managed) => {
+                #[cfg(target_os = "macos")]
+                let message =
+                    "Managed Headless sessions require Linux. Use `--session desktop` on macOS.";
+                #[cfg(windows)]
+                let message = WINDOWS_MANAGED_UNSUPPORTED;
+                return Err(message.into());
+            }
+            None => SessionSelectionSource::PlatformDefault,
+        };
+        apply_desktop();
+        Ok(SessionSelection {
+            topology: SessionTopology::CurrentDesktop,
+            source,
+            diagnostic: None,
+        })
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     match choice {
         Some(SessionChoice::Desktop) => {
             apply_desktop();
@@ -276,7 +319,7 @@ pub fn select_at_process_start(choice: Option<SessionChoice>) -> Result<SessionS
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

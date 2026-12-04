@@ -36,17 +36,31 @@ pub fn describe_file_cancellable(
 ) -> Result<(ArtifactDescriptor, std::fs::File), Box<dyn std::error::Error>> {
     use sha2::{Digest, Sha256};
     use std::io::{Seek, SeekFrom};
-    // Reject special files before opening; O_NONBLOCK also closes the FIFO race.
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    #[cfg(windows)]
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
     if !std::fs::metadata(input)?.is_file() {
         return Err("artifact source must be a regular file".into());
     }
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-        .open(input)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    // Reject special files before opening; O_NONBLOCK also closes the FIFO race.
+    #[cfg(unix)]
+    options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    #[cfg(windows)]
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let mut file = options.open(input)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
+        return Err("artifact source must be a regular file".into());
+    }
+    #[cfg(windows)]
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err("artifact source must be a regular file".into());
     }
     if metadata.len() > 512 * 1024 * 1024 {

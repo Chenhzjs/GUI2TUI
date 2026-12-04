@@ -522,6 +522,13 @@ are not synonyms or predicted effects; no GUI activation occurs. Exact queries
 never fall back to word suggestions. Scope, privacy, locator and current-binding
 checks remain in force.
 
+For public action search, a further fallback uses the current public control
+description or a whole label word at the start or end of an alphabetic compound
+query. The label word must contain at least four characters and leave at least
+three characters. These rows report `match_basis: "public_search_hint"`.
+The details show the public source and any published description. The normal
+viewport publishes current operation references for visible rows.
+
 Nodes additionally expose `checked_state` from public AT-SPI states. A successful
 read with Checked present is `known/true`; absent Checked is `known/false` only
 for a publicly checkable role or explicit checkable flag. A plain MenuItem
@@ -758,3 +765,16 @@ all request, action, time, cost and execution-authority limits remain in force.
 ### Passive relation memory (view44)
 
 Human and Agent Changes show observed transitions and current actions. There is no offline exploration frontier, scheduling queue or automatic GUI dispatcher. A nonmodal outer dialog still exposes its public controls when focus is in a nested internal window; normal scope and execution checks apply. See [relation persistence](incremental-relation-memory.md).
+
+### Control names and state in the current TUI
+
+Human and Agent use the same control identity. Use an exposed name or public label relation when available. A structurally identified editor may use its owner's name and role. An unnamed input can be identified by role and the current observation's node number. An editable value or range reading belongs beside that identity. Operation IDs remain scoped to their publication.
+
+| Question | Compact presentation |
+| --- | --- |
+| Which control? | Public name and role, or an unnamed role such as `Unnamed TextInput #1631`. |
+| What can I do? | The advertised action beside the target. |
+| What is its state? | A relevant property such as `value="A1"`, `checked=true` or a numeric value. Known empty text is `value=""`. A shortened text or cache-only excerpt is marked `preview`. |
+| Where is it? | Public owning area such as `Formula Tool Bar`. Showing describes the source's own AX state. |
+
+The compact row keeps the facts needed for the current choice. Public operation details, provenance and text reads remain available through the existing views. A role or an area's name alone does not establish what an action will commit.

@@ -204,6 +204,29 @@ fn validate_parameter(
     Ok(())
 }
 
+fn receipt_outcome(receipt: &Value) -> String {
+    let read = &receipt["readback"];
+    if receipt["effect"] == "already_satisfied" {
+        return format!("Already selected={} · no write", read["selected"]);
+    }
+    if receipt["effect"] == "confirmed" {
+        if let Some(text) = read["text"].as_str() {
+            return TuiApplication::field_text_receipt(text);
+        }
+        if let Some(selected) = read["selected"].as_bool() {
+            return format!("Selection confirmed: {selected}");
+        }
+        if let Some(value) = read.get("resulting") {
+            return format!("Value confirmed: {value}");
+        }
+    }
+    if receipt["accepted"] == true {
+        "Delivered; effect unknown".into()
+    } else {
+        "Effect unknown".into()
+    }
+}
+
 fn readback_confirms_request(readback: &Value) -> bool {
     match (
         readback.get("requested").and_then(Value::as_f64),
@@ -231,6 +254,18 @@ fn operation_label(label: &str, target: RuntimeNodeId) -> (String, bool) {
 }
 
 impl TuiApplication {
+    fn receipt_operation(&self, candidate: &AgentCandidate) -> String {
+        let verb = match &candidate.operation {
+            PublicOperation::Action(name) => name.as_str(),
+            PublicOperation::EditText { .. } => "edit text",
+            PublicOperation::Selection { .. } => "selection",
+            PublicOperation::SetValue | PublicOperation::Value { .. } => "value",
+            PublicOperation::EditRange => "edit range",
+            PublicOperation::ReadSelection => "read selection",
+        };
+        format!("{} · {verb}", self.receipt_target(candidate.target))
+    }
+
     fn agent_target_precondition(&self, target: RuntimeNodeId) -> Value {
         let Some(node) = self.cache.node(target) else {
             return Value::Null;
@@ -378,10 +413,26 @@ impl TuiApplication {
         let profile =
             observation.data["version"] == crate::transcompile::document::wire::DOCUMENT_VERSION;
         let started = Instant::now();
+        let source = observation
+            .candidates
+            .iter()
+            .find(|c| c.id == operation_id)
+            .map(|c| self.receipt_operation(c))
+            .unwrap_or_else(|| "unpublished operation".into());
         let result = self
             .agent_execute_inner(observation, operation_id, parameter)
             .await;
+        if let Err(error) = &result {
+            self.changes.receipts = vec![format!("{} · {source}", error.delivery())];
+        }
         result.map(|mut receipt| {
+            let outcome = format!("{} · {source}", receipt_outcome(&receipt));
+            self.changes.receipts = vec![outcome];
+            if let Some(change) = receipt["target_ax_change"].as_str() {
+                self.changes.receipts.push(change.to_owned());
+            }
+            let summary = self.changes.receipts.join("\n");
+            receipt["summary"] = json!(summary);
             if profile {
                 receipt["timings"]["execute_wall_ms"] =
                     json!(started.elapsed().as_secs_f64() * 1000.0);
@@ -414,7 +465,15 @@ impl TuiApplication {
         let mut reason: Option<String> = None;
         let mut latest = None;
         let mut view = Value::Null;
-        for (operation_id, parameter) in &requests {
+        let mut summaries = Vec::new();
+        let descriptions: Vec<_> = requests
+            .iter()
+            .map(|(id, _)| {
+                let original = observation.candidates.iter().find(|c| c.id == *id).unwrap();
+                self.receipt_operation(original)
+            })
+            .collect();
+        for (index, (operation_id, parameter)) in requests.iter().enumerate() {
             self.agent_tui_prepare_execution();
             let candidate = observation
                 .candidates
@@ -436,12 +495,10 @@ impl TuiApplication {
                     let already = receipt["effect"] == "already_satisfied";
                     if !already && receipt["accepted"] != true {
                         status = "unknown";
-                        reason = Some("Backend acceptance not established; remaining operations not attempted".into());
+                        reason = Some("Backend acceptance not established".into());
                     } else if receipt["effect"] != "confirmed" && !already {
                         status = "interrupted";
-                        reason = Some(
-                            "Primitive effect unknown; remaining operations not attempted".into(),
-                        );
+                        reason = Some("Primitive effect unknown".into());
                     }
                     item["receipt"] = receipt;
                 }
@@ -455,6 +512,17 @@ impl TuiApplication {
                     item["error"] = json!({"delivery":error.delivery(),"error":error.to_string()});
                 }
             }
+            let detail = item["receipt"]["summary"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} · {}",
+                        item["error"]["delivery"].as_str().unwrap_or("unknown"),
+                        descriptions[index]
+                    )
+                });
+            summaries.push(format!("{}/{} {detail}", index + 1, requests.len()));
             *serial += 1;
             match self.agent_observe_document(*serial).await {
                 Ok(fresh) => match self.agent_render_tui_text(&fresh, width, height) {
@@ -482,7 +550,21 @@ impl TuiApplication {
                 break;
             }
         }
-        let batch = json!({"version":"gui2tui.agent.batch.v1","status":status,
+        for (i, description) in descriptions.iter().enumerate().skip(items.len()) {
+            summaries.push(format!(
+                "{}/{} not_attempted · {description}",
+                i + 1,
+                requests.len()
+            ));
+        }
+        self.changes.receipts = summaries
+            .iter()
+            .flat_map(|s| s.lines().map(str::to_owned))
+            .collect();
+        if let Some(fresh) = latest.as_ref() {
+            view = self.agent_render_tui_text(fresh, width, height)?;
+        }
+        let batch = json!({"summaries":summaries,"version":"gui2tui.agent.batch.v1","status":status,
             "items":items,"requested":requests.len(),"reason":reason,"atomic":false,
             "authority":"original publication, exact frozen bindings; fresh validation per operation"});
         let response = json!({"batch":batch,"tui_view":view,
@@ -550,9 +632,15 @@ impl TuiApplication {
                     name.clone(),
                 )
                 .await;
+            let mut receipt = json!({"accepted": if accepted { Some(true) } else { None }, "effect": "unknown", "message": self.status,
+                "operation_id": operation_id, "observation_id": observation.data["observation_id"]});
+            if accepted {
+                if let Some(change) = self.changes.receipts.get(1) {
+                    receipt["target_ax_change"] = json!(change);
+                }
+            }
             return Ok(receipt_timings(
-                json!({"accepted": if accepted { Some(true) } else { None }, "effect": "unknown", "message": self.status,
-                "operation_id": operation_id, "observation_id": observation.data["observation_id"]}),
+                receipt,
                 profile,
                 fresh_ms,
                 delivery_started.elapsed().as_secs_f64() * 1000.0,
@@ -662,7 +750,10 @@ impl TuiApplication {
                                 &self.backend,
                                 &self.cache,
                                 &binding,
-                                SemanticActuation::Edit(text),
+                                SemanticActuation::Edit {
+                                    desired: text,
+                                    expected: None,
+                                },
                                 &authority_check,
                             )
                             .await
@@ -696,7 +787,10 @@ impl TuiApplication {
                             &self.backend,
                             &self.cache,
                             &binding,
-                            SemanticActuation::Edit(text),
+                            SemanticActuation::Edit {
+                                desired: text,
+                                expected: None,
+                            },
                             &authority_check,
                         )
                         .await
@@ -790,6 +884,18 @@ mod tests {
             truncations: vec![],
             debug: DebugInfo::default(),
         }
+    }
+
+    #[test]
+    fn text_confirmation_describes_the_field_without_exporting_its_contents() {
+        assert_eq!(
+            receipt_outcome(&json!({"effect":"confirmed","readback":{"text":"密a"}})),
+            "Only target field text matched (2 chars)"
+        );
+        assert_eq!(
+            receipt_outcome(&json!({"accepted":true,"effect":"unknown"})),
+            "Delivered; effect unknown"
+        );
     }
 
     #[test]

@@ -173,7 +173,8 @@ impl PublicDirectory {
             target_context: None,
             action_evidence: vec![],
             section: None,
-            query_word_suggestion: false,
+            suggestion_basis: None,
+            public_description: None,
             browse_target: Some((node.source, node.locator.clone())),
         }));
         entries

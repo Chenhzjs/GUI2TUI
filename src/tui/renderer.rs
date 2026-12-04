@@ -1986,7 +1986,15 @@ fn render_palette(frame: &mut Frame<'_>, area: Rect, palette: PaletteRender<'_>)
                 .iter()
                 .any(PaletteEntry::is_query_suggestion)
             {
-                " Word suggestions · choose a public label "
+                if palette
+                    .entries
+                    .first()
+                    .is_some_and(PaletteEntry::is_public_hint)
+                {
+                    " Possible matches · inspect public source "
+                } else {
+                    " Word suggestions · choose a public label "
+                }
             } else {
                 " Results "
             },

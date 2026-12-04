@@ -9,7 +9,7 @@ use ratatui::Frame;
 
 use crate::{
     backend::{
-        ApplicationRef, AtspiBackend, BackendError, BootstrapStrategy, EventDelivery,
+        ApplicationRef, BackendError, BootstrapStrategy, DesktopBackend, EventDelivery,
         EventSubscription, InspectOptions,
     },
     capability::{
@@ -93,7 +93,7 @@ pub struct TuiApplication {
     modality_progress: Option<std::sync::Arc<std::sync::Mutex<String>>>,
     modality_cancel: crate::modality::CancellationToken,
     materialized_artifacts: Vec<crate::modality::materialize::MaterializedArtifact>,
-    backend: AtspiBackend,
+    backend: DesktopBackend,
     native_input: NativeInputDelivery,
     application_locator: crate::semantic::BackendLocator,
     inspect_options: InspectOptions,
@@ -166,6 +166,22 @@ impl TuiApplication {
         self.refresh_cancel.clone()
     }
 
+    fn field_text_receipt(text: &str) -> String {
+        format!(
+            "Only target field text matched ({} chars)",
+            text.chars().count()
+        )
+    }
+
+    fn receipt_target(&self, target: RuntimeNodeId) -> String {
+        let label = self
+            .document
+            .operation_label(target)
+            .map(|l| l.display_label)
+            .unwrap_or_else(|| "Control".into());
+        format!("{label} #{target}")
+    }
+
     /// Paint feedback before a key starts bounded application I/O. Local
     /// navigation and search remain immediate and do not show a busy state.
     pub fn prepare_key_feedback(&mut self, key: crossterm::event::KeyEvent) -> bool {
@@ -206,7 +222,7 @@ impl TuiApplication {
     /// A healthy transport may be reused for a fresh public enumeration. This
     /// carries no application authority; exact user selection still creates a
     /// new generation and fresh bindings.
-    pub fn selection_transport(&self) -> Option<AtspiBackend> {
+    pub fn selection_transport(&self) -> Option<DesktopBackend> {
         self.backend_available.then(|| self.backend.clone())
     }
 
@@ -339,15 +355,20 @@ impl TuiApplication {
         std::mem::take(&mut self.external_text_requested)
     }
 
-    /// A user-invoked optional workflow client starts a separate fresh runtime.
-    /// Only the exact public application locator crosses that boundary.
-    pub fn workflow_application_id(&self) -> Option<String> {
+    /// The parent uses this local locator to select a portable application
+    /// identity for the separate workflow runtime.
+    pub fn workflow_application_locator(&self) -> Option<&BackendLocator> {
         (self.is_available()
             && self.accepts_application_selector_shortcut()
             && self.modality_task.is_none()
             && self.capture_task.is_none()
             && !self.external_text_requested)
-            .then(|| self.application_locator.encode())
+            .then_some(&self.application_locator)
+    }
+
+    pub fn workflow_application_id(&self) -> Option<String> {
+        self.workflow_application_locator()
+            .map(BackendLocator::encode)
     }
 
     pub fn set_terminal_attached(&mut self, attached: bool) {
@@ -440,7 +461,7 @@ impl TuiApplication {
     /// public enumeration. Descriptive names never enter this authority path.
     pub async fn select_fresh_application(
         &mut self,
-        backend: AtspiBackend,
+        backend: DesktopBackend,
         application: ApplicationRef,
     ) {
         self.application_gone().await;
@@ -665,7 +686,8 @@ impl TuiApplication {
         let Some(candidate) = view.candidates.get(view.selected).cloned() else {
             return;
         };
-        let mut modality = crate::modality::runtime::resolve_atspi(&self.backend, &candidate).await;
+        let mut modality =
+            crate::modality::runtime::resolve_accessibility(&self.backend, &candidate).await;
         let Some(view) = &mut self.modality_view else {
             return;
         };
@@ -779,7 +801,8 @@ impl TuiApplication {
             return;
         }
         // Resolve again to prefer any newly available reference over capture.
-        let mut modality = crate::modality::runtime::resolve_atspi(&self.backend, &candidate).await;
+        let mut modality =
+            crate::modality::runtime::resolve_accessibility(&self.backend, &candidate).await;
         if let crate::modality::ModalityResource::ReferencedResource(resource) =
             &modality.resolution
         {
@@ -933,7 +956,7 @@ impl TuiApplication {
 
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
-        backend: AtspiBackend,
+        backend: impl Into<DesktopBackend>,
         app_selector: String,
         inspect_options: InspectOptions,
         settle_delay: Duration,
@@ -944,9 +967,10 @@ impl TuiApplication {
         initial_terminal_size: (u16, u16),
         external_text_handler_available: bool,
     ) -> Result<Self, BackendError> {
+        let backend = backend.into();
         let applications = backend.applications().await?;
         let application =
-            AtspiBackend::select_application(&applications, Some(&app_selector), None)?.clone();
+            DesktopBackend::select_application(&applications, Some(&app_selector), None)?.clone();
         Self::new_selected(
             backend,
             application,
@@ -964,7 +988,7 @@ impl TuiApplication {
 
     #[allow(clippy::too_many_arguments)]
     pub async fn new_selected(
-        backend: AtspiBackend,
+        backend: impl Into<DesktopBackend>,
         application: ApplicationRef,
         inspect_options: InspectOptions,
         settle_delay: Duration,
@@ -976,6 +1000,7 @@ impl TuiApplication {
         external_text_handler_available: bool,
     ) -> Result<Self, BackendError> {
         let started = Instant::now();
+        let backend = backend.into();
         let application_locator = application.backend_locator.clone();
         let mut event_subscription = backend
             .subscribe_events(&application, event_buffer_capacity)
@@ -1012,11 +1037,14 @@ impl TuiApplication {
             &crate::modality::CancellationToken::default(),
         )
         .await?;
-        let (document, scopes) = organize_current_document(
+        let (document, scopes) = organize_live_document(
+            &backend,
             &cache,
             document_identity(&runtime, cache.generation()),
             &table_positions,
-        )?;
+            &crate::modality::CancellationToken::default(),
+        )
+        .await?;
         let mut content = ContentRuntime::from_shared(
             &cache,
             ContentCacheBudget::default(),
@@ -1112,6 +1140,7 @@ impl TuiApplication {
             0
         };
         let scene_cache_generation = cache.generation();
+        let event_stream_available = event_subscription.producer_owned();
         let mut application = Self {
             capture_task: None,
             capture_ticket: None,
@@ -1136,7 +1165,7 @@ impl TuiApplication {
             cache,
             capability_graph,
             event_subscription,
-            event_stream_available: true,
+            event_stream_available,
             presentation_mode,
             spatial_layout,
             layout_analysis,
@@ -1435,11 +1464,14 @@ impl TuiApplication {
     async fn rebuild_logical_document(&mut self) -> Result<(), BackendError> {
         let table_positions =
             collect_table_positions(&self.backend, &self.cache, &self.refresh_cancel).await?;
-        let (mut document, scopes) = organize_current_document(
+        let (mut document, scopes) = organize_live_document(
+            &self.backend,
             &self.cache,
             document_identity(&self.runtime, self.cache.generation()),
             &table_positions,
-        )?;
+            &self.refresh_cancel,
+        )
+        .await?;
         crate::transcompile::document::annotations::apply(
             &mut document,
             self.decision_annotation_mode,
@@ -1610,7 +1642,22 @@ impl TuiApplication {
             view.render(frame, &self.status);
             return;
         }
-        self.viewport_height = frame.area().height.saturating_sub(3).max(1);
+        let content_area = self.changes.content_area(frame.area());
+        let main_controls = self.command_palette.is_none()
+            && self.choice_overlay.is_none()
+            && self.content_view.is_none()
+            && self.edit_session.is_none();
+        let context_height =
+            if main_controls && self.scene.elements.iter().any(|e| e.is_focusable()) {
+                (content_area.height / 3).min(10)
+            } else {
+                0
+            };
+        let workspace = ratatui::layout::Rect {
+            height: content_area.height - context_height,
+            ..content_area
+        };
+        self.viewport_height = workspace.height.saturating_sub(3).max(1);
         self.viewport_width = frame.area().width.max(1);
         if let Some(palette) = self.command_palette.as_mut() {
             let detail =
@@ -1783,10 +1830,9 @@ impl TuiApplication {
             .as_ref()
             .and_then(|layout| self.inline_content(layout));
         let status = format!("{} | F8 Changes ({})", self.status, self.changes.count());
-        let content_area = self.changes.content_area(frame.area());
         let regions = render_in_area(
             frame,
-            content_area,
+            workspace,
             RenderContext {
                 scene: &self.scene,
                 interaction_scope: self.scopes.scope(self.scopes.active()),
@@ -1804,6 +1850,42 @@ impl TuiApplication {
                 inline_content,
             },
         );
+        if context_height > 0 {
+            let mut seen = std::collections::BTreeSet::new();
+            let rows: Vec<_> = regions
+                .iter()
+                .filter(|hit| hit.interaction != HitInteraction::ReadOnly)
+                .filter_map(|hit| {
+                    let element = self.scene.element(hit.scene_id)?;
+                    let target = element.binding.as_ref()?.runtime_id;
+                    if !seen.insert(target) {
+                        return None;
+                    }
+                    let context = self.document.operation_target_context(target)?;
+                    Some((
+                        element.id,
+                        format!("{} #{target}", element.label()),
+                        context,
+                    ))
+                })
+                .collect();
+            let capacity = usize::from(context_height);
+            let focused = rows
+                .iter()
+                .position(|(id, _, _)| Some(*id) == self.focus.current());
+            let start = focused.map_or(0, |index| (index + 1).saturating_sub(capacity));
+            for (index, (_, label, context)) in rows.iter().skip(start).take(capacity).enumerate() {
+                let y = workspace.bottom() + index as u16;
+                let available = content_area
+                    .width
+                    .saturating_sub(ratatui::text::Line::from(context.as_str()).width() as u16 + 3);
+                let label = super::renderer::clipped(label, available.max(content_area.width / 3));
+                frame.render_widget(
+                    ratatui::widgets::Paragraph::new(format!("{label} · {context}")),
+                    ratatui::layout::Rect::new(content_area.x, y, content_area.width, 1),
+                );
+            }
+        }
         self.hit_map.replace(regions);
         self.changes.render_inline(frame);
     }
@@ -1953,7 +2035,17 @@ impl TuiApplication {
                 SemanticRole::Unknown(native) => native.clone(),
                 role => role.to_string(),
             };
-            Some(format!("[{role}] {name}"))
+            let mut title = if shared.origin
+                == crate::transcompile::document::OperationLabelOrigin::RoleFallback
+            {
+                format!("{name} #{id}")
+            } else {
+                format!("[{role}] {name}")
+            };
+            if let Some(value) = self.document.control_value_hint(id) {
+                title.push_str(&format!(" · {value}"));
+            }
+            Some(title)
         });
         palette.set_target_contexts(&self.document);
         palette.set_action_presentations(|id, operation| {
@@ -2385,9 +2477,12 @@ impl TuiApplication {
                             };
                             if self.runtime.complete(&ticket).is_ok() {
                                 let status = match result {
-                                    Ok(status) => status,
+                                    Ok(status) => {
+                                        format!("{status} · {}", self.receipt_target(runtime_id))
+                                    }
                                     Err(error) => error.to_string(),
                                 };
+                                self.changes.receipts = vec![status.clone()];
                                 self.full_reload(Some(status)).await;
                             }
                         }
@@ -3512,11 +3607,9 @@ impl TuiApplication {
             return;
         }
         let result = match &backend_operation {
-            BackendOperation::InvokeAction { locator, action } => self
-                .backend
-                .do_action(&locator.encode(), action.index)
-                .await
-                .map(|_| ()),
+            BackendOperation::InvokeAction { locator, action } => {
+                self.backend.do_action(locator, action).await.map(|_| ())
+            }
             BackendOperation::SelectCurrentItem { .. }
             | BackendOperation::SelectCurrentTableRow { .. }
             | BackendOperation::SwitchCurrentPage { .. } => {
@@ -3635,11 +3728,9 @@ impl TuiApplication {
             return;
         }
         let result = match &backend_operation {
-            BackendOperation::InvokeAction { locator, action } => self
-                .backend
-                .do_action(&locator.encode(), action.index)
-                .await
-                .map(|_| ()),
+            BackendOperation::InvokeAction { locator, action } => {
+                self.backend.do_action(locator, action).await.map(|_| ())
+            }
             BackendOperation::SelectCurrentItem { .. }
             | BackendOperation::SelectCurrentTableRow { .. } => {
                 unreachable!("command palette does not execute collection selection")
@@ -3754,11 +3845,9 @@ impl TuiApplication {
             return;
         }
         let result = match &operation {
-            BackendOperation::InvokeAction { locator, action } => self
-                .backend
-                .do_action(&locator.encode(), action.index)
-                .await
-                .map(|_| ()),
+            BackendOperation::InvokeAction { locator, action } => {
+                self.backend.do_action(locator, action).await.map(|_| ())
+            }
             BackendOperation::SelectCurrentItem { .. }
             | BackendOperation::SelectCurrentTableRow { .. }
             | BackendOperation::SwitchCurrentPage { .. } => {
@@ -3846,11 +3935,7 @@ impl TuiApplication {
                 .push_str("; popup remains open (no close operation available)");
             return;
         };
-        match self
-            .backend
-            .do_action(&locator.encode(), action.index)
-            .await
-        {
+        match self.backend.do_action(&locator, &action).await {
             Ok(_) => {
                 self.update_from_action_events(format!(
                     "Selection confirmed; closed popup via {}",
@@ -4135,6 +4220,11 @@ impl TuiApplication {
                 }
                 match result {
                     Ok(mutation) if mutation.resulting == mutation.requested => {
+                        self.changes.receipts = vec![format!(
+                            "{} · {} · edit text",
+                            Self::field_text_receipt(&mutation.resulting),
+                            self.receipt_target(session.target)
+                        )];
                         self.full_reload(Some(format!(
                             "External text update confirmed — chars={}",
                             mutation.resulting.chars().count()
@@ -4401,6 +4491,7 @@ impl TuiApplication {
             self.status = current_command_unavailable_status().into();
             return;
         }
+        let target = self.receipt_target(session.target);
         let result = self.backend.set_value(&locator, expected, requested).await;
         if self.runtime.complete(&ticket).is_err() {
             return;
@@ -4408,6 +4499,10 @@ impl TuiApplication {
         match result {
             Ok(value) => {
                 self.edit_session = None;
+                self.changes.receipts = vec![format!(
+                    "Readback {} → {} (requested {}) · {target}",
+                    value.previous, value.resulting, value.requested
+                )];
                 self.full_reload(Some(format!(
                     "Value {} → {} (requested {}; {})",
                     value.previous,
@@ -4561,7 +4656,10 @@ impl TuiApplication {
                     &self.backend,
                     &self.cache,
                     &binding,
-                    SemanticActuation::Edit(text),
+                    SemanticActuation::Edit {
+                        desired: text,
+                        expected: Some(original_value),
+                    },
                     &authority_check,
                 )
                 .await
@@ -4586,6 +4684,11 @@ impl TuiApplication {
                 return;
             }
         };
+        self.changes.receipts = vec![format!(
+            "{} · {} · edit text",
+            Self::field_text_receipt(&edit_result.observed_text),
+            self.receipt_target(target)
+        )];
         let readback_locator = edit_result.trace.targets.readback_target.locator.clone();
 
         // Text replacement and form/navigation submission are separate
@@ -4735,10 +4838,7 @@ impl TuiApplication {
             if !self.runtime.validates_ticket(&ticket) {
                 return Err("operation ticket is no longer authorized".to_owned());
             }
-            let direct = self
-                .backend
-                .do_action_by_name(&locator.encode(), &action.name)
-                .await;
+            let direct = self.backend.do_action_by_name(locator, &action.name).await;
             match direct {
                 Ok(delivered) => Ok(ActuationTrace {
                     target,
@@ -4818,6 +4918,10 @@ impl TuiApplication {
     }
 
     async fn send_raw_enter_to_focused(&mut self) {
+        if self.backend.as_atspi().is_none() {
+            self.status = "Raw Enter is unavailable through this Accessibility backend".into();
+            return;
+        }
         let Some(binding) = self
             .focus
             .current()
@@ -5011,11 +5115,15 @@ impl TuiApplication {
                             return;
                         }
                     };
-                let (document, scopes) = match organize_current_document(
+                let (document, scopes) = match organize_live_document(
+                    &self.backend,
                     &next_cache,
                     document_identity(&self.runtime, next_cache.generation()),
                     &table_positions,
-                ) {
+                    &self.refresh_cancel,
+                )
+                .await
+                {
                     Ok(frame) => frame,
                     Err(error) => {
                         self.status = format!("Logical document rebuild failed: {error}");
@@ -5490,6 +5598,41 @@ impl TuiApplication {
         action: SemanticAction,
         label: String,
     ) -> bool {
+        let key = locator.encode();
+        let before = self
+            .changes
+            .target_description(&key)
+            .map(|(scope, text)| (scope.to_owned(), text.to_owned()));
+        let accepted = self
+            .invoke_and_observe_transition(runtime_id, intent, locator, action, label)
+            .await;
+        if accepted {
+            if let (Some((scope, old)), Some((current_scope, new))) =
+                (before, self.changes.target_description(&key))
+            {
+                if scope == current_scope && old != new {
+                    let inline = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+                    self.changes.receipts.push(format!(
+                        "AX #{runtime_id} description: {} → {}",
+                        inline(&old),
+                        inline(new)
+                    ));
+                }
+            }
+        }
+        accepted
+    }
+
+    async fn invoke_and_observe_transition(
+        &mut self,
+        runtime_id: RuntimeNodeId,
+        intent: UiIntent,
+        locator: BackendLocator,
+        action: SemanticAction,
+        label: String,
+    ) -> bool {
+        let source = format!("{} · {}", self.receipt_target(runtime_id), action.name);
+        self.changes.receipts.clear();
         let authority = match OperationAuthority::capture(
             &self.runtime,
             &self.application_locator,
@@ -5581,10 +5724,7 @@ impl TuiApplication {
             }
         };
         let Some(condition) = condition else {
-            let result = self
-                .backend
-                .do_action_by_name(&locator.encode(), &action.name)
-                .await;
+            let result = self.backend.do_action_by_name(&locator, &action.name).await;
             if let Err(completion) = self.runtime.complete(&ticket) {
                 tracing::debug!(
                     ?completion,
@@ -5594,6 +5734,7 @@ impl TuiApplication {
             }
             return match result {
                 Ok(_) => {
+                    self.changes.receipts = vec![format!("Delivered; effect unknown · {source}")];
                     self.changes.finish_operation(graph_action, "accepted");
                     self.full_reload(None).await;
                     self.status =
@@ -5626,8 +5767,8 @@ impl TuiApplication {
             TransitionObservation::new(authority, condition, self.settle_delay, cancellation);
         let mut invocation = {
             let backend = self.backend.clone();
-            let encoded = locator.encode();
-            tokio::spawn(async move { backend.do_action_by_name(&encoded, &action.name).await })
+            let locator = locator.clone();
+            tokio::spawn(async move { backend.do_action_by_name(&locator, &action.name).await })
         };
         let result = self
             .observe_transition_action(&observation, &mut invocation)
@@ -5676,6 +5817,7 @@ impl TuiApplication {
         }
         if result.report.outcome != TransitionOutcome::ApplicationGone {
             let status = transition_status(result.report.outcome, &label, intent);
+            self.changes.receipts = vec![format!("{status} · {source}")];
             if matches!(intent, UiIntent::Expand | UiIntent::Collapse) {
                 self.full_reload(Some(status)).await;
             } else {
@@ -5779,7 +5921,7 @@ impl TuiApplication {
                         };
                     }
                 }
-                delivery = self.event_subscription.recv() => {
+                delivery = self.event_subscription.recv(), if self.event_stream_available => {
                     let Some(delivery) = delivery else {
                         self.event_stream_available = false;
                         self.handle_event_stream_closed().await;
@@ -6018,7 +6160,7 @@ impl TuiApplication {
         for delay in [100_u64, 200, 400, 800] {
             self.runtime.record_backend_reconnect_attempt();
             tokio::time::sleep(Duration::from_millis(delay)).await;
-            let Ok(backend) = AtspiBackend::connect(timeout).await else {
+            let Ok(backend) = DesktopBackend::connect(timeout).await else {
                 continue;
             };
             let Ok(applications) = backend.applications().await else {
@@ -6710,7 +6852,7 @@ impl Drop for TuiApplication {
 }
 
 async fn load_snapshot(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     application_locator: &BackendLocator,
     options: InspectOptions,
     strategy: BootstrapStrategy,
@@ -7040,14 +7182,14 @@ fn build_scene(root: &crate::semantic::SemanticNode, mode: PresentationMode) -> 
 /// Qualify bounded complete multiline readback before advertising whole-text edit.
 /// Shared by the Human runtime and the research qualification harness.
 pub async fn qualify_complex_text_capabilities(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     cache: &mut SemanticCache,
     _content: &ContentRuntime,
 ) {
     qualify_complete_text_capabilities(backend, cache).await;
 }
 
-async fn qualify_complete_text_capabilities(backend: &AtspiBackend, cache: &mut SemanticCache) {
+async fn qualify_complete_text_capabilities(backend: &DesktopBackend, cache: &mut SemanticCache) {
     // Reader root selection is presentation policy: another independently
     // complete text object in the same window remains editable.
     let graph = crate::semantic::RelationalSemanticGraph::new(cache);
@@ -7230,7 +7372,7 @@ fn default_surface_task_rank(kind: RegionPresentationKind) -> u8 {
 }
 
 async fn build_spatial_layout(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     cache: &crate::semantic::SemanticCache,
     content: &ContentRuntime,
     generation: Option<crate::runtime::ApplicationGenerationId>,
@@ -7239,20 +7381,19 @@ async fn build_spatial_layout(
     let generation = generation?;
     let tree = cache.materialize_tree().ok()?;
     let analysis = document.human_regions(cache);
-    let evidence = SpatialEvidenceIndex::from_backend(
-        &tree,
-        generation,
-        SpatialProbeBudget::default(),
-        backend,
-    )
-    .await;
+    let budget = SpatialProbeBudget::default();
+    let evidence = if let Some(atspi) = backend.as_atspi() {
+        SpatialEvidenceIndex::from_backend(&tree, generation, budget, atspi).await
+    } else {
+        SpatialEvidenceIndex::from_tree(&tree, generation, budget)
+    };
     let presentation = RegionPresentationContext::from_content_runtime(content);
     let layout = infer_layout_with_presentations(&analysis, &tree, &evidence, Some(&presentation));
     Some((layout, evidence))
 }
 
 pub(super) async fn enrich_choice_selections(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     cache: &mut SemanticCache,
     cancel: Option<&crate::modality::CancellationToken>,
 ) {
@@ -7282,7 +7423,7 @@ pub(super) async fn enrich_choice_selections(
 }
 
 async fn enrich_relational_cache(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     cache: &mut SemanticCache,
     mode: PresentationMode,
 ) -> Result<(), BackendError> {
@@ -7463,11 +7604,15 @@ pub(super) fn public_action_entries_for_document(
         let Some(shared_label) = document.operation_label(node.runtime_id) else {
             continue;
         };
-        let display_name = shared_label.display_label;
+        let display_name = match shared_label.origin {
+            crate::transcompile::document::OperationLabelOrigin::RoleFallback => {
+                shared_label.display_label
+            }
+            _ => format!("{} [{}]", shared_label.display_label, node.role),
+        };
         let mut label = format!(
-            "{} [{}] #{}{}",
+            "{} #{}{}",
             display_name,
-            node.role,
             node.runtime_id,
             if ancestry.is_empty() {
                 String::new()
@@ -7475,6 +7620,18 @@ pub(super) fn public_action_entries_for_document(
                 format!(" · {}", ancestry.join(" / "))
             },
         );
+        if crate::semantic::showing_state_readback(
+            &node.states,
+            &node.truncations,
+            &node.debug.interfaces,
+        )
+        .1 == Some(false)
+        {
+            label.push_str(" · Showing=false");
+        }
+        if let Some(value) = document.control_value_hint(node.runtime_id) {
+            label.push_str(&format!(" · {value}"));
+        }
         if let Some(hint) =
             crate::transcompile::document::annotations::human_hint(document, node.runtime_id)
         {
@@ -7521,7 +7678,7 @@ pub(super) fn public_action_entries_for_document(
 }
 
 async fn collect_table_positions(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     cache: &SemanticCache,
     cancel: &crate::modality::CancellationToken,
 ) -> Result<
@@ -7585,10 +7742,79 @@ async fn collect_table_positions(
     Ok(positions)
 }
 
+async fn collect_value_domains(
+    backend: &DesktopBackend,
+    cache: &SemanticCache,
+    scopes: &InteractionScopes,
+    cancel: &crate::modality::CancellationToken,
+    editable_only: bool,
+) -> Result<
+    std::collections::BTreeMap<RuntimeNodeId, crate::transcompile::document::ValueDomain>,
+    BackendError,
+> {
+    use crate::transcompile::document::{self, ValueDomain};
+    use std::collections::BTreeMap;
+    let mut values = BTreeMap::new();
+    let mut value_sources: Vec<_> = cache
+        .nodes()
+        .filter(|n| {
+            scopes.allows_node(n.runtime_id)
+                && (!editable_only || n.debug.interfaces.iter().any(|i| i == "EditableText"))
+                && !document::secret_source(cache, n.runtime_id)
+                && n.debug.interfaces.iter().any(|i| i == "Value")
+        })
+        .map(|n| (n.runtime_id, n.backend_locator.clone()))
+        .collect();
+    value_sources.sort_by_key(|(id, _)| *id);
+    for (id, locator) in value_sources {
+        if cancel.is_cancelled() {
+            return Err(BackendError::SemanticCache(
+                "Value observation cancelled".into(),
+            ));
+        }
+        let domain = match backend.read_public_value_domain(&locator).await {
+            Ok((current, min, max, step))
+                if [current, min, max, step].iter().all(|v| v.is_finite()) =>
+            {
+                ValueDomain::Known {
+                    current,
+                    min,
+                    max,
+                    step,
+                }
+            }
+            _ => ValueDomain::Unavailable,
+        };
+        values.insert(id, domain);
+    }
+    Ok(values)
+}
+
+async fn organize_live_document(
+    backend: &DesktopBackend,
+    cache: &SemanticCache,
+    observation: crate::transcompile::document::DocumentObservation,
+    table_positions: &std::collections::BTreeMap<RuntimeNodeId, crate::content::TablePositionRead>,
+    cancel: &crate::modality::CancellationToken,
+) -> Result<
+    (
+        crate::transcompile::document::TuiDocument,
+        InteractionScopes,
+    ),
+    BackendError,
+> {
+    let scopes =
+        InteractionScopes::analyze(cache, &crate::semantic::RelationalSemanticGraph::new(cache));
+    let values = collect_value_domains(backend, cache, &scopes, cancel, true).await?;
+    organize_current_document(cache, observation, table_positions, &values, scopes)
+}
+
 fn organize_current_document(
     cache: &SemanticCache,
     observation: crate::transcompile::document::DocumentObservation,
     table_positions: &std::collections::BTreeMap<RuntimeNodeId, crate::content::TablePositionRead>,
+    values: &std::collections::BTreeMap<RuntimeNodeId, crate::transcompile::document::ValueDomain>,
+    scopes: InteractionScopes,
 ) -> Result<
     (
         crate::transcompile::document::TuiDocument,
@@ -7597,9 +7823,7 @@ fn organize_current_document(
     BackendError,
 > {
     use crate::transcompile::document::{DocumentInput, build_document, public_operations};
-    let scopes =
-        InteractionScopes::analyze(cache, &crate::semantic::RelationalSemanticGraph::new(cache));
-    let operations = public_operations(cache, &scopes, &Default::default());
+    let operations = public_operations(cache, &scopes, values);
     let roots = crate::content::ContentCatalog::document_roots(cache);
     let document = build_document(&DocumentInput {
         observation,
@@ -7607,7 +7831,7 @@ fn organize_current_document(
         scopes: &scopes,
         redacted: &Default::default(),
         text_reads: &Default::default(),
-        value_domains: &Default::default(),
+        value_domains: values,
         metadata_reads: &Default::default(),
         table_positions,
         content_roots: &roots,
@@ -7625,8 +7849,13 @@ fn build_contextual_view(
 ) -> Result<(TuiScene, InteractionScopes, CommandHierarchy, ChoiceCatalog), BackendError> {
     let mut runtime = crate::runtime::RuntimeSession::default();
     runtime.open_application(cache.node(cache.root_id()).unwrap().backend_locator.clone());
-    let (document, scopes) =
-        organize_current_document(cache, document_identity(&runtime, 1), &Default::default())?;
+    let (document, scopes) = organize_current_document(
+        cache,
+        document_identity(&runtime, 1),
+        &Default::default(),
+        &Default::default(),
+        InteractionScopes::analyze(cache, &crate::semantic::RelationalSemanticGraph::new(cache)),
+    )?;
     build_document_view(cache, mode, content, &document, &scopes)
 }
 
@@ -7774,6 +8003,39 @@ fn build_document_view(
         }
     }
     compress_content_scene(&mut scene, cache, content);
+    for element in &mut scene.elements {
+        let Some(binding) = &element.binding else {
+            continue;
+        };
+        if crate::transcompile::document::secret_source(cache, binding.runtime_id) {
+            continue;
+        }
+        match &mut element.kind {
+            SceneElementKind::Field { label, display, .. }
+            | SceneElementKind::Value { label, display } => {
+                if let Some(shared) = document.operation_label(binding.runtime_id)
+                    && (shared.origin
+                        == crate::transcompile::document::OperationLabelOrigin::InputOwner
+                        || document
+                            .nodes
+                            .get(&binding.runtime_id)
+                            .is_some_and(|n| n.role == SemanticRole::TextInput))
+                {
+                    *label = shared.display_label;
+                }
+                if let Some(crate::transcompile::document::ValueDomain::Known { current, .. }) =
+                    document.value_domains.get(&binding.runtime_id)
+                    && let Some(text) = cache
+                        .node(binding.runtime_id)
+                        .and_then(|n| n.value.as_deref())
+                    && text.trim().parse::<f64>().ok() != Some(*current)
+                {
+                    *display = format!("text={text} · AX value={current}");
+                }
+            }
+            _ => {}
+        }
+    }
     tracing::debug!(
         target: "gui2tui::product",
         human_scene_ms = human_started.elapsed().as_secs_f64() * 1000.0,
@@ -7987,9 +8249,17 @@ mod tests {
         .unwrap();
         let mut runtime = crate::runtime::RuntimeSession::default();
         runtime.open_application(cache.node(cache.root_id()).unwrap().backend_locator.clone());
-        let (document, _) =
-            organize_current_document(&cache, document_identity(&runtime, 1), &Default::default())
-                .unwrap();
+        let (document, _) = organize_current_document(
+            &cache,
+            document_identity(&runtime, 1),
+            &Default::default(),
+            &Default::default(),
+            InteractionScopes::analyze(
+                &cache,
+                &crate::semantic::RelationalSemanticGraph::new(&cache),
+            ),
+        )
+        .unwrap();
         let actions = public_action_entries_for_document(&document);
         assert_eq!(actions.len(), document.operations.len());
         assert!(!actions.is_empty());
@@ -8003,7 +8273,17 @@ mod tests {
                     *target == operation.target && *op == operation.operation
                 })
                 .unwrap();
-            assert!(human.2.starts_with(&format!("{} [", label.display_label)));
+            let expected_target = if label.origin
+                == crate::transcompile::document::OperationLabelOrigin::RoleFallback
+            {
+                format!("{} #{}", label.display_label, operation.target)
+            } else {
+                format!(
+                    "{} [{}] #{}",
+                    label.display_label, document.nodes[&operation.target].role, operation.target
+                )
+            };
+            assert!(human.2.starts_with(&expected_target));
             let agent = wire["operations"]
                 .as_array()
                 .unwrap()

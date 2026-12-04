@@ -239,16 +239,24 @@ impl ArtifactMaterializer {
             })
             .ok_or_else(|| io::Error::other("materialization manifest missing"))?
             .path();
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(&manifest)?;
-        let stat = file.metadata()?;
-        if !stat.is_file() || stat.nlink() != 1 || stat.uid() != rustix::process::geteuid().as_raw()
-        {
-            return Err(io::Error::other("unsafe materialization metadata"));
-        }
+        #[cfg(unix)]
+        let file = {
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+                .open(&manifest)?;
+            let stat = file.metadata()?;
+            if !stat.is_file()
+                || stat.nlink() != 1
+                || stat.uid() != rustix::process::geteuid().as_raw()
+            {
+                return Err(io::Error::other("unsafe materialization metadata"));
+            }
+            file
+        };
+        #[cfg(windows)]
+        let file = crate::runtime::windows_files::open_private_file(&manifest, false)?;
         let metadata: MaterializationMetadata = serde_json::from_reader(file.take(65536))?;
         if metadata.ownership_marker != "GUI2TUI-MATERIALIZATION-v1"
             || metadata.created_unix > metadata.expires_unix
@@ -301,7 +309,7 @@ mod tests {
         }
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, unix))]
     #[test]
     fn materializer_crash_child() {
         if std::env::var_os("GUI2TUI_MATERIALIZER_CRASH_STAGE").is_none() {
@@ -323,7 +331,7 @@ mod tests {
         panic!("configured materializer crash failpoint was not reached");
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, unix))]
     #[test]
     fn every_pre_mid_post_payload_crash_window_is_recovered() {
         use std::os::unix::fs::PermissionsExt;

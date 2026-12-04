@@ -52,16 +52,29 @@ pub fn public_operations(
                 parameter_domain,
             });
         };
+        let inline = node.capabilities.contains(&SemanticCapability::EditText);
         let multiline = node
             .capabilities
             .contains(&SemanticCapability::EditComplexText);
-        if multiline || node.capabilities.contains(&SemanticCapability::EditText) {
-            push(PublicOperation::EditRange, ParameterDomain::TextRange);
-            push(PublicOperation::ReadSelection, ParameterDomain::None);
-            push(
-                PublicOperation::EditText { multiline },
-                ParameterDomain::Text,
-            );
+        if inline || multiline {
+            // AT-SPI EditableText includes offset-based edits and selection reads.
+            // A settable AXValue qualifies for whole-value replacement.
+            if node.backend_locator.as_atspi().is_some() {
+                push(PublicOperation::EditRange, ParameterDomain::TextRange);
+                push(PublicOperation::ReadSelection, ParameterDomain::None);
+            }
+            if inline {
+                push(
+                    PublicOperation::EditText { multiline: false },
+                    ParameterDomain::Text,
+                );
+            }
+            if multiline {
+                push(
+                    PublicOperation::EditText { multiline: true },
+                    ParameterDomain::Text,
+                );
+            }
         }
         for action in &node.actions {
             // Repeated public names remain visible in source actions. They do
@@ -323,6 +336,7 @@ pub enum OperationLabelOrigin {
     PublicName,
     PublicDescription,
     ContentContext,
+    InputOwner,
     SemanticRegion,
     RoleFallback,
 }
@@ -366,23 +380,90 @@ pub struct TuiDocument {
 }
 
 impl TuiDocument {
+    /// Compact state for a public operation row. Exact text stays in the reader.
+    pub(crate) fn control_value_hint(&self, target: RuntimeNodeId) -> Option<String> {
+        let node = self.nodes.get(&target)?;
+        if self.boundary_nodes.contains(&target)
+            || node.text_input_kind == Some(TextInputKind::Password)
+        {
+            return None;
+        }
+        if let Some(ValueDomain::Known { current, .. }) = self.value_domains.get(&target) {
+            return Some(format!("value={current}"));
+        }
+        if node.role != SemanticRole::TextInput {
+            return None;
+        }
+        let (text, complete) = match self.text_reads.get(&target) {
+            Some(TextRead::Complete(text)) => (text.as_str(), true),
+            _ => (node.value.as_deref()?, false),
+        };
+        let mut chars = text.chars();
+        let preview: String = chars.by_ref().take(24).collect();
+        let key = if complete && chars.next().is_none() {
+            "value"
+        } else {
+            "preview"
+        };
+        Some(format!("{key}={}", serde_json::Value::String(preview)))
+    }
+
     /// Nearest enclosing public AX area and the target's own Showing readback.
     pub(crate) fn operation_target_context(&self, target: RuntimeNodeId) -> Option<String> {
         use SemanticRole::*;
         let node = self.nodes.get(&target)?;
-        if self.boundary_nodes.contains(&target) || node.text_input_kind == Some(TextInputKind::Password) {
+        if self.boundary_nodes.contains(&target)
+            || node.text_input_kind == Some(TextInputKind::Password)
+        {
             return None;
         }
         let area = std::iter::successors(node.parent, |id| self.nodes.get(id)?.parent)
-            .map_while(|id| self.nodes.get(&id).filter(|_| !self.boundary_nodes.contains(&id)))
-            .find(|ancestor| matches!(ancestor.role, Toolbar | StatusBar | Menu | MenuBar | Document
-                | Dialog | Search | Main | Section | Article | Sidebar | Footer | Landmark | Form
-                | Navigation | TabList | List | Tree | Table | Window | Application))
-            .map(|ancestor| ancestor.role.to_string())
+            .map_while(|id| {
+                self.nodes
+                    .get(&id)
+                    .filter(|_| !self.boundary_nodes.contains(&id))
+            })
+            .find(|ancestor| {
+                matches!(
+                    ancestor.role,
+                    Toolbar
+                        | StatusBar
+                        | Menu
+                        | MenuBar
+                        | Document
+                        | Dialog
+                        | Search
+                        | Main
+                        | Section
+                        | Article
+                        | Sidebar
+                        | Footer
+                        | Landmark
+                        | Form
+                        | Navigation
+                        | TabList
+                        | List
+                        | Tree
+                        | Table
+                        | Window
+                        | Application
+                )
+            })
+            .map(|ancestor| match ancestor.name.as_deref() {
+                Some(name) if ancestor.role == Toolbar && !name.trim().is_empty() => {
+                    name.to_owned()
+                }
+                _ => ancestor.role.to_string(),
+            })
             .unwrap_or_else(|| "unknown".into());
         let (status, showing) = crate::semantic::showing_state_readback(
-            &node.states, &node.truncations, &node.debug.interfaces);
-        let value = showing.map(|v| v.to_string()).unwrap_or_else(|| status.into());
+            &node.states,
+            &node.truncations,
+            &node.debug.interfaces,
+        );
+        let value = showing
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| status.into());
         Some(format!("AX area={area} · Showing={value}"))
     }
 
@@ -463,6 +544,45 @@ impl TuiDocument {
         ("Text content (no public title)".into(), vec![root])
     }
 
+    /// An unnamed editor belongs to its immediate AX owner, even when a
+    /// different editor sits in the same toolbar.
+    pub(crate) fn input_owner_label(&self, target: RuntimeNodeId) -> Option<OperationLabel> {
+        let node = self.nodes.get(&target)?;
+        let owner = self.nodes.get(&node.parent?)?;
+        if node.name.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || self.boundary_nodes.contains(&target)
+            || self.boundary_nodes.contains(&owner.runtime_id)
+            || [node, owner]
+                .iter()
+                .any(|n| n.text_input_kind == Some(TextInputKind::Password))
+        {
+            return None;
+        }
+        let label = match (&node.role, &owner.role) {
+            (SemanticRole::TextInput, SemanticRole::ComboBox) => {
+                let mut s = "ComboBox entry".to_owned();
+                if let Some(name) = owner.name.as_deref().filter(|s| !s.trim().is_empty()) {
+                    s.push_str(&format!(" · {name}"));
+                }
+                s
+            }
+            (SemanticRole::Paragraph, SemanticRole::Container) => {
+                format!(
+                    "{} · Paragraph",
+                    owner.name.as_deref().filter(|s| !s.trim().is_empty())?
+                )
+            }
+            _ => return None,
+        };
+        Some(OperationLabel {
+            source_label: None,
+            display_label: label,
+            origin: OperationLabelOrigin::InputOwner,
+            source_nodes: vec![target, owner.runtime_id],
+            region: None,
+        })
+    }
+
     pub fn operation_label(&self, target: RuntimeNodeId) -> Option<OperationLabel> {
         let node = self.nodes.get(&target)?;
         if self.boundary_nodes.contains(&target) {
@@ -476,6 +596,9 @@ impl TuiDocument {
                 source_nodes: vec![target],
                 region: None,
             });
+        }
+        if let Some(label) = self.input_owner_label(target) {
+            return Some(label);
         }
         if self.content.get(target).is_some() {
             let (display_label, source_nodes) = self.content_label(target);

@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::{
     collections::HashSet,
     fs,
@@ -7,13 +8,16 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
 use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(unix)]
 use gui2tui::modality::{
     ArtifactTransport, AuthorizationDecision, CancellationToken, HandlerRegistry,
     LocalModalityBroker, LocalModalityCapabilities, ModalityKind, PathMapping, ProcessHandler,
     RecordingHandler, ReferenceProvenance, ReferencedResource, ResourceReference,
 };
 
+#[cfg(unix)]
 #[derive(Debug, Parser)]
 #[command(
     version,
@@ -24,6 +28,7 @@ struct Cli {
     command: Command,
 }
 
+#[cfg(unix)]
 #[derive(Debug, Subcommand)]
 enum Command {
     Capabilities,
@@ -105,6 +110,7 @@ enum Command {
     },
 }
 
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum Authorization {
     Once,
@@ -112,6 +118,7 @@ enum Authorization {
     Deny,
 }
 
+#[cfg(unix)]
 impl From<Authorization> for AuthorizationDecision {
     fn from(value: Authorization) -> Self {
         match value {
@@ -122,6 +129,7 @@ impl From<Authorization> for AuthorizationDecision {
     }
 }
 
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum Kind {
     Image,
@@ -132,6 +140,7 @@ enum Kind {
     PortableModel,
 }
 
+#[cfg(unix)]
 impl From<Kind> for ModalityKind {
     fn from(value: Kind) -> Self {
         match value {
@@ -145,6 +154,7 @@ impl From<Kind> for ModalityKind {
     }
 }
 
+#[cfg(unix)]
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -155,6 +165,7 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg(unix)]
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let recovered = gui2tui::runtime::artifacts::recover_abandoned()?;
     if recovered != 0 {
@@ -379,6 +390,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn broker(
     root: &PathBuf,
     mime: &str,
@@ -409,6 +421,7 @@ fn broker(
     ))
 }
 
+#[cfg(unix)]
 fn prompt_authorization(summary: &str, stop: &CancellationToken) -> AuthorizationDecision {
     use std::io::BufRead;
     let Ok(mut tty) = fs::OpenOptions::new()
@@ -443,4 +456,10 @@ fn prompt_authorization(summary: &str, stop: &CancellationToken) -> Authorizatio
         "s" => AuthorizationDecision::Session,
         _ => AuthorizationDecision::Deny,
     }
+}
+
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    eprintln!("The same-host modality socket is unavailable on Windows.");
+    std::process::ExitCode::FAILURE
 }

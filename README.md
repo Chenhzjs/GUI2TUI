@@ -4,8 +4,8 @@
 
 # GUI2TUI
 
-**Operate Linux GUI applications from a terminal when they expose sufficient
-public Accessibility semantics.**
+**Operate GUI applications from a terminal through public Accessibility on
+Linux, macOS and Windows.**
 
 GUI2TUI recompiles GUI application semantics, capabilities and useful spatial
 relationships into a terminal-native interface. It does not stream pixels or
@@ -24,7 +24,7 @@ GUI authoritative and presents the application's exposed meaning as a TUI:
 ```text
 GUI application
       ↓
-public AT-SPI Accessibility semantics
+public Accessibility (Linux AT-SPI, macOS AX, Windows UI Automation)
       ↓
 GUI2TUI semantic runtime
       ↓
@@ -33,9 +33,9 @@ terminal-native views and operations
 authoritative GUI state/readback
 ```
 
-The Headless-first path does not require the user to operate GNOME, KDE, VNC
-or a physical display. The GUI application may still need a background Xvfb,
-session D-Bus or qualified Wayland compositor on the same host.
+The Linux Headless-first path runs without GNOME, KDE, VNC or a physical
+display. The GUI application may still need a background Xvfb, session D-Bus
+or qualified Wayland compositor on the same host.
 
 ## What you can do
 
@@ -52,9 +52,9 @@ Jev client. The optional [Jev client setup](docs/jev-client.md) explains the pin
 Ordinary Rust builds and Human TUI usage do not require that submodule.
 These changes do not create a new binary release.
 
-The v1.0 baseline remains supported. The v1.1 line adds a richer semantic
-Surface and keeps user-visible operations tied to fresh authoritative GUI
-state. The current v1.1 release candidate adds:
+On Linux, the v1.0 baseline remains supported. The v1.1 line adds a richer
+semantic Surface and keeps user-visible operations tied to fresh authoritative
+GUI state. The current v1.1 release candidate adds:
 
 - discover and explicitly select accessible applications;
 - navigate responsive terminal-native scenes, forms and controls;
@@ -95,14 +95,45 @@ X11 target; key delivery is not semantic authority or proof of success.
 New to the terminal interface? Start with the [five-key walkthrough](docs/first-steps.md)
 or [中文入门](docs/first-steps.zh-CN.md). No model or API key is needed for Human TUI use.
 
-GUI2TUI runs live on Linux. macOS is useful for building and testing the
-project, but it cannot provide the Linux AT-SPI runtime needed to operate a
-GUI application. Before installing, make sure the host has a UTF-8 terminal,
-an accessible GUI application, and either an existing Linux desktop session or
-the Managed headless dependencies (`xvfb`, `dbus-x11`, `at-spi2-core`,
-`x11-utils`, `libglib2.0-bin`, and `python3`).
+### macOS desktop from source
 
-The stable public binary is v1.0.0. Download the archive matching
+Grant Accessibility permission to the app that launches GUI2TUI, such as Terminal,
+in **System Settings → Privacy & Security → Accessibility**. Open the GUI
+application in the current desktop and run these commands from the source checkout.
+
+```bash
+cargo build --locked --bin gui2tui
+./target/debug/gui2tui --session desktop doctor
+./target/debug/gui2tui --session desktop
+```
+
+The macOS AX backend discovers running applications and their exposed windows,
+invokes advertised named actions, and writes public writable text with fresh
+readback from the application.
+
+### Windows desktop from source
+
+Open the target GUI in the signed-in Windows desktop. In PowerShell in that
+desktop, run these commands from the source checkout with a Windows Rust toolchain.
+
+```powershell
+cargo build --locked --bin gui2tui
+.\target\debug\gui2tui.exe --session desktop doctor
+.\target\debug\gui2tui.exe --session desktop
+```
+
+Select the existing window and use `F3` to find **Edit text**. `Ctrl+S` applies
+the edit and rereads the original field. Text writing requires an enabled field
+with a writable UI Automation Value pattern. Use `r` to refresh changes made in
+the GUI.
+
+### Linux release installation
+
+Linux operation requires a UTF-8 terminal, an accessible GUI application, and
+either an existing Linux desktop session or the Managed headless dependencies
+(`xvfb`, `dbus-x11`, `at-spi2-core`, `x11-utils`, `libglib2.0-bin`, and `python3`).
+
+The stable public Linux binary is v1.0.0. Download the archive matching
 `uname -m`:
 
 ```bash
@@ -117,12 +148,11 @@ gui2tui --version
 
 Verify a downloaded archive with the release `SHA256SUMS` before installing.
 The installer is unprivileged and deliberately refuses to overwrite existing
-targets. The v1.1 source tree and its `v1.1.0-rc.1` build are qualification
-artifacts rather than a separate public download; build from source only when
-developing or validating the project. For replacement or custom prefixes, see
+targets. The v1.1 Linux release candidate is available as source for development
+and qualification. For replacement or custom prefixes, see
 [Getting started](docs/getting-started.md).
 
-### Recommended first run: Managed headless mode
+### Linux first run in Managed headless mode
 
 This is the most repeatable path on a Linux host. It creates a private Xvfb,
 D-Bus and AT-SPI session. The example uses Mousepad; replace it with an
@@ -175,9 +205,13 @@ Enter invokes the currently advertised operation. `F1` or `?` opens contextual
 help, `F3` searches public actions, `r` refreshes the main view (`F5` retries a disconnected application), `:` opens scoped commands,
 and `q` or Ctrl-C exits while restoring the terminal.
 
-For the complete first-use path, external text configuration, Docker and SSH
-examples, read [Getting started](docs/getting-started.md) and
-[Deployment](docs/deployment.md).
+For eligible multiline plain text, configure `[interaction.complex_text]` and
+press `e` on the focused field to open the external editor. After the editor
+closes, GUI2TUI checks for concurrent changes, writes through Accessibility,
+and verifies the result by reading the text back. [Editor configuration](docs/configuration.md)
+
+For the complete first-use path and Docker and SSH examples, read
+[Getting started](docs/getting-started.md) and [Deployment](docs/deployment.md).
 
 ## Real demonstrations
 
@@ -219,7 +253,7 @@ their historical provenance is retained under [docs/demo/v0.3](docs/demo/v0.3/RE
 
 ## Supported environments
 
-GUI2TUI v1.1 is Headless-first. The qualified support contract includes:
+The v1.1 Linux qualification covers these Headless-first environments:
 
 - Managed Xvfb sessions;
 - the recorded unprivileged Docker/OCI interactive-PTY topology;
@@ -240,6 +274,9 @@ Companion are not v1.1 support claims.
 See the [v1.1 support matrix](docs/validation/v1.1/final-support-matrix.md)
 for exact topology, architecture and capability boundaries. The v1.0 matrix
 remains historical release evidence.
+
+The current source also includes [native macOS](#macos-desktop-from-source)
+and [Windows](#windows-desktop-from-source) desktop backends.
 
 ## Safety and correctness
 
@@ -280,8 +317,7 @@ unsupported. Long documents and virtualized content may remain partial. See
 
 ## Development
 
-Builds and tests require Rust 1.88 or newer. Live AT-SPI operation requires
-Linux; macOS can build and run non-live checks.
+Builds and tests require Rust 1.88 or newer.
 
 ```bash
 cargo build --locked

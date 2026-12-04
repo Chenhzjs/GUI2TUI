@@ -1,21 +1,44 @@
 # 几分钟开始使用 GUI2TUI
 
-人类 TUI 模式不需要模型或 API 密钥。运行目标是 Linux 公共 Accessibility；
-macOS 上能编译不代表能直接操作 Linux GUI。安装和无桌面环境配置见
-[Getting started](getting-started.md)。
+人类 TUI 模式不需要模型或 API 密钥。Linux 可以使用发布版，安装和 Managed
+环境配置见 [Getting started](getting-started.md)。macOS 和 Windows 从源码构建，
+使用系统的辅助功能接口直接连接当前桌面。
 
 ## 先打开应用
 
-应用已经在当前 Linux 桌面会话运行时：
+应用已经在当前 Linux 桌面会话运行时，打开终端执行以下命令。
 
 ```sh
 gui2tui --session desktop doctor
 gui2tui --session desktop
 ```
 
-方向键选择应用，Enter 进入；列表太长时按 `/` 搜索。列表为空时，先在同一
-会话启动应用，再按 `r` 刷新；按 `d` 检查连接。使用 Managed 环境时，先完成
-Getting started 的 setup，再用 `--session managed`；不同会话的应用不会出现在一起。
+macOS 用户先在 **系统设置 → 隐私与安全性 → 辅助功能** 中授权启动 GUI2TUI 的应用，
+例如「终端」。打开目标 GUI，再从源码目录运行以下命令。
+
+```sh
+cargo build --locked --bin gui2tui
+./target/debug/gui2tui --session desktop doctor
+./target/debug/gui2tui --session desktop
+```
+
+macOS 后端支持发现正在运行的应用及其公开窗口、调用公开的命名动作，并把文本写入
+公开可写的字段，再从原应用回读确认。
+
+Windows 用户先在当前登录的桌面打开目标 GUI，再从源码目录运行以下命令。
+
+```powershell
+cargo build --locked --bin gui2tui
+.\target\debug\gui2tui.exe --session desktop doctor
+.\target\debug\gui2tui.exe --session desktop
+```
+
+Windows 通过 UI Automation 枚举可访问的窗口。输入框公开可写的 Value 模式时，
+用 `F3` 找到 **Edit text**，再用 `Ctrl+S` 写入并从原输入框回读。
+
+方向键选择应用，Enter 进入，按 `/` 筛选。列表为空时，先在同一会话启动应用，再按
+`r` 刷新，或按 `d` 检查连接。Linux 用户可以按 Getting started 创建 Managed 会话，
+然后用 `--session managed` 连接该会话中的应用。
 
 ## 先记住五个键
 
@@ -34,6 +57,10 @@ Tab 找不到需要的区域时，按 F6 切换区域；同一区域有多个面
 编辑，不写回 GUI。确定要应用时，用 Ctrl-S，只应用文本并检查原 GUI 回读。
 普通 Enter 还可能请求应用公开支持的提交，因此只想改文本时优先用 Ctrl-S。
 编辑状态下 q 和 ? 都是普通文本，帮助用 F1。
+
+多行纯文本满足编辑条件时，可以配置 `[interaction.complex_text]`，聚焦后按 `e`
+打开外部编辑器。编辑器退出后，GUI2TUI 检查原字段有无并发改动，再通过辅助功能
+写回并回读核对。[编辑器配置](configuration.md)
 
 正文用 Enter 进入 Reader；`/` 搜索已加载文本，在搜索页按 Ctrl-F 继续搜索公开
 正文，Esc 返回。

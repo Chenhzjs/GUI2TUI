@@ -1,24 +1,27 @@
+#[cfg(unix)]
+use std::process::Command as ProcessCommand;
 use std::{
     error::Error,
     io::{self, IsTerminal, Write},
     path::Path,
-    process::{Command as ProcessCommand, ExitCode},
+    process::ExitCode,
     time::Duration,
 };
 
 use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(unix)]
+use crossterm::event::{
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use crossterm::{
     cursor::{Hide, Show},
-    event::{
-        DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyboardEnhancementFlags,
-        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    },
+    event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use futures_lite::StreamExt;
 use gui2tui::{
-    backend::{ApplicationRef, AtspiBackend, BootstrapStrategy, InspectOptions},
+    backend::{ApplicationRef, BootstrapStrategy, DesktopBackend, InspectOptions},
     product::headless::{SessionChoice, SessionSelection, SessionTopology},
     runtime::signals::{RuntimeSignal, RuntimeSignals},
     transcompile::PresentationMode,
@@ -37,12 +40,12 @@ use tracing_subscriber::EnvFilter;
 
 #[derive(Clone)]
 struct SelectedApplication {
-    backend: AtspiBackend,
+    backend: DesktopBackend,
     application: ApplicationRef,
 }
 
 struct SelectorSnapshot {
-    backend: AtspiBackend,
+    backend: DesktopBackend,
     applications: Vec<ApplicationRef>,
 }
 
@@ -295,6 +298,30 @@ fn main() -> ExitCode {
             }
         }
     };
+    #[cfg(windows)]
+    {
+        // The shared interactive futures need more stack than the Windows
+        // executable's default main thread provides in development builds.
+        let terminal = std::thread::Builder::new()
+            .name("gui2tui-terminal".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || run_cli(cli, session));
+        match terminal {
+            Ok(thread) => match thread.join() {
+                Ok(code) => code,
+                Err(_) => ExitCode::FAILURE,
+            },
+            Err(error) => {
+                eprintln!("error: cannot start terminal runtime: {error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    run_cli(cli, session)
+}
+
+fn run_cli(cli: Cli, session: Option<SessionSelection>) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -390,6 +417,9 @@ async fn dispatch(mut cli: Cli, session: Option<SessionSelection>) -> Result<(),
             return Ok(());
         }
         Some(Command::App { command }) => {
+            if cfg!(windows) && matches!(&command, AppCommand::Add { .. }) {
+                return Err("Saved launchers are unavailable on Windows. Open the application in the current desktop and select it in GUI2TUI.".into());
+            }
             let path = paths::config_path()?;
             let mut config = Config::load(&path)?;
             match command {
@@ -499,23 +529,8 @@ async fn dispatch(mut cli: Cli, session: Option<SessionSelection>) -> Result<(),
         cli.app = Some(outcome.application_name);
     }
     if !matches!(cli.log_level, LogLevel::Off) {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let path = paths::runtime_dir()?.join("product.log");
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file()
-            || metadata.nlink() != 1
-            || metadata.uid() != rustix::process::geteuid().as_raw()
-            || metadata.mode() & 0o077 != 0
-        {
-            return Err("Unsafe diagnostic log path".into());
-        }
+        let file = open_product_log(&path)?;
         file.set_len(0)?;
         // General AT-SPI tracing may include payloads. Deliberately allow only
         // this contents-free product target, never arbitrary RUST_LOG filters.
@@ -535,10 +550,42 @@ async fn dispatch(mut cli: Cli, session: Option<SessionSelection>) -> Result<(),
     result
 }
 
+#[cfg(unix)]
+fn open_product_log(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(io::Error::other("Unsafe diagnostic log path"));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_product_log(path: &Path) -> io::Result<std::fs::File> {
+    use gui2tui::runtime::windows_files::{create_private_file, open_private_file};
+    match open_private_file(path, true) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => create_private_file(path),
+        existing => existing,
+    }
+}
+
+#[cfg(unix)]
 fn companion_path(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
     Ok(gui2tui::product::paths::companion(name)?.path)
 }
 
+#[cfg(unix)]
 fn run_companion(name: &str, args: Vec<String>) -> Result<(), Box<dyn Error>> {
     // Preserve process ownership: signals must reach the endpoint/inspector,
     // rather than terminating a waiting wrapper and orphaning its child.
@@ -547,6 +594,11 @@ fn run_companion(name: &str, args: Vec<String>) -> Result<(), Box<dyn Error>> {
         .args(args)
         .exec()
         .into())
+}
+
+#[cfg(windows)]
+fn run_companion(_: &str, _: Vec<String>) -> Result<(), Box<dyn Error>> {
+    Err("This companion is unavailable on Windows. Use `gui2tui --session desktop`.".into())
 }
 
 fn run_inspector(mut args: Vec<String>, topology: SessionTopology) -> Result<(), Box<dyn Error>> {
@@ -561,6 +613,7 @@ fn run_inspector(mut args: Vec<String>, topology: SessionTopology) -> Result<(),
     run_companion("gui2tui-inspect", selected)
 }
 
+#[cfg(unix)]
 fn run_setup(command: SetupCommand) -> Result<(), Box<dyn Error>> {
     let helper = companion_path("headless-session")?;
     let current = std::env::current_exe()?;
@@ -608,6 +661,11 @@ fn run_setup(command: SetupCommand) -> Result<(), Box<dyn Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn run_setup(_: SetupCommand) -> Result<(), Box<dyn Error>> {
+    Err("Managed Headless sessions require Linux. Use `gui2tui --session desktop`.".into())
 }
 
 fn complete_launcher_fields(
@@ -732,7 +790,7 @@ async fn run(
     let initial_size = (initial_terminal.width, initial_terminal.height);
     let mut app = match initial_application {
         InitialApplication::Named(name) => {
-            let backend = AtspiBackend::connect(timeout).await.map_err(|_| "Selected session accessibility service unavailable. Run `gui2tui doctor` with the same --session choice.")?;
+            let backend = DesktopBackend::connect(timeout).await?;
             TuiApplication::new(
                 backend,
                 name,
@@ -874,8 +932,19 @@ async fn run(
                         if key.code == crossterm::event::KeyCode::F(7)
                             && key.kind != crossterm::event::KeyEventKind::Release
                             && app.accepts_application_selector_shortcut() {
-                            let Some(application_id) = app.workflow_application_id() else {
+                            let Some(application) = app.workflow_application_locator() else {
                                 app.set_shell_status("Workflow center unavailable while application work is pending");
+                                continue;
+                            };
+                            let application_args = if application.as_atspi().is_some() {
+                                ["--application-id".into(), application.encode()]
+                            } else if let Some(process) = application.as_macos_ax() {
+                                [
+                                    "--macos-app-process".into(),
+                                    format!("{}:{}", process.process_id, process.process_start),
+                                ]
+                            } else {
+                                app.set_shell_status("Workflow center is unavailable for this desktop backend.");
                                 continue;
                             };
                             let bridge = std::env::current_exe()?.with_file_name("gui2tui-agent");
@@ -893,7 +962,7 @@ async fn run(
                                 cli.decision_annotations.to_possible_value().expect("annotation enum").get_name().to_owned(),
                             ];
                             let (message, shutdown) = run_workflow_center(
-                                &cli.workflow_client, &bridge, &application_id, &bridge_options, &mut signals,
+                                &cli.workflow_client, &bridge, &application_args, &bridge_options, &mut signals,
                             ).await;
                             if shutdown { break 'runtime; }
                             app.begin_terminal_reattach();
@@ -1132,7 +1201,7 @@ async fn run(
 async fn run_workflow_center(
     client: &Path,
     bridge: &Path,
-    application_id: &str,
+    application_args: &[String; 2],
     bridge_options: &[String],
     signals: &mut RuntimeSignals,
 ) -> (String, bool) {
@@ -1155,13 +1224,8 @@ async fn run_workflow_center(
         .arg(&report)
         .arg("--bridge")
         .arg(bridge)
-        .args([
-            "--application-id",
-            application_id,
-            "--spatial-tui",
-            "--session",
-            "desktop",
-        ])
+        .args(application_args)
+        .args(["--spatial-tui", "--session", "desktop"])
         .args(bridge_options)
         .kill_on_drop(true);
     let mut child = match command.spawn() {
@@ -1188,9 +1252,12 @@ async fn run_workflow_center(
             }
             signal = signals.recv() => match signal {
                 RuntimeSignal::Stop => {
+                    #[cfg(unix)]
                     if let Some(pid) = child.id().and_then(|id| rustix::process::Pid::from_raw(id as i32)) {
                         let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
                     }
+                    #[cfg(windows)]
+                    let _ = child.start_kill();
                     // The client closes its owned bridge before returning.
                     if tokio::time::timeout(Duration::from_secs(15), child.wait()).await.is_err() {
                         let _ = child.kill().await;
@@ -1216,7 +1283,7 @@ async fn run_selector(
     mouse_enabled: bool,
     config: &mut gui2tui::product::config::Config,
     session: &SessionSelection,
-    transport: Option<AtspiBackend>,
+    transport: Option<DesktopBackend>,
 ) -> Result<Option<SelectedApplication>, io::Error> {
     let launchers = config.launchers.keys().cloned().collect::<Vec<_>>();
     let mut selector = ApplicationSelector::with_launchers(Vec::new(), launchers.clone());
@@ -1403,7 +1470,7 @@ async fn resolve_selector_target(
             let transport = snapshot.as_ref().map(|current| current.backend.clone());
             refresh_selector(selector, snapshot, timeout, &launchers, transport).await;
             let selected = snapshot.as_ref().and_then(|current| {
-                AtspiBackend::select_application(
+                DesktopBackend::select_application(
                     &current.applications,
                     Some(&outcome.application_name),
                     None,
@@ -1479,12 +1546,12 @@ async fn refresh_selector(
     snapshot: &mut Option<SelectorSnapshot>,
     timeout: Duration,
     launchers: &[String],
-    transport: Option<AtspiBackend>,
+    transport: Option<DesktopBackend>,
 ) {
     let result = tokio::time::timeout(timeout, async {
         let backend = match transport {
             Some(backend) => backend,
-            None => AtspiBackend::connect(timeout).await?,
+            None => DesktopBackend::connect(timeout).await?,
         };
         let applications = backend.applications().await?;
         Ok::<_, gui2tui::backend::BackendError>(SelectorSnapshot {
@@ -1510,9 +1577,15 @@ async fn refresh_selector(
             );
             *snapshot = Some(current);
         }
-        _ => {
+        result => {
             *snapshot = None;
-            selector.replace(Vec::new(), launchers.to_vec(), Some("Selected session accessibility service unavailable. Registered launchers still require a working AT-SPI session; press d for diagnostics.".into()));
+            let status = match result {
+                Ok(Err(error)) => error.to_string(),
+                _ => {
+                    "Accessibility application discovery timed out; press d for diagnostics.".into()
+                }
+            };
+            selector.replace(Vec::new(), launchers.to_vec(), Some(status));
         }
     }
 }
@@ -1570,10 +1643,11 @@ impl TerminalGuard {
     fn attach(mouse: bool) -> io::Result<Self> {
         enable_raw_mode()?;
         let guard = Self { attached: true };
+        execute!(io::stdout(), EnterAlternateScreen, Hide)?;
+        // Crossterm's Windows console backend reports this command as unsupported.
+        #[cfg(unix)]
         execute!(
             io::stdout(),
-            EnterAlternateScreen,
-            Hide,
             PushKeyboardEnhancementFlags(
                 KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                     | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
@@ -1594,9 +1668,10 @@ impl TerminalGuard {
 
 fn restore_terminal() {
     let _ = disable_raw_mode();
+    #[cfg(unix)]
+    let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
     let _ = execute!(
         io::stdout(),
-        PopKeyboardEnhancementFlags,
         Show,
         DisableMouseCapture,
         LeaveAlternateScreen

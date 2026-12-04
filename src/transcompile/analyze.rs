@@ -829,7 +829,26 @@ fn semantic_label(node: &SemanticNode) -> Option<String> {
     node.name
         .clone()
         .filter(|value| !value.trim().is_empty())
-        .or_else(|| node.value.clone().filter(|value| !value.trim().is_empty()))
+        .or_else(|| {
+            // Editable and range values are state, even when the control has no name.
+            if node.text_input_kind.is_some()
+                || matches!(
+                    node.role,
+                    SemanticRole::TextInput
+                        | SemanticRole::ComboBox
+                        | SemanticRole::Slider
+                        | SemanticRole::ProgressBar
+                )
+                || node
+                    .debug
+                    .interfaces
+                    .iter()
+                    .any(|interface| interface == "Value")
+            {
+                return None;
+            }
+            node.value.clone().filter(|value| !value.trim().is_empty())
+        })
         .or_else(|| {
             let mut labels = Vec::new();
             collect_text_labels(node, &mut labels);

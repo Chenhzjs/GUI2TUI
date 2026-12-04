@@ -3,7 +3,7 @@ name = "gui2tui"
 version = "1.1.0-rc.1"
 edition = "2024"
 rust-version = "1.88"
-description = "AT-SPI semantic GUI inspector and interactive terminal UI"
+description = "Accessibility-based semantic GUI inspector and interactive terminal UI"
 license = "MIT OR Apache-2.0"
 
 [[bin]]
@@ -31,6 +31,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zbus = { version = "5.19", features = ["p2p"] }
 url = "2.5.8"
 x11rb = { version = "0.13", features = ["xtest"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading", "Win32_UI_Shell", "Win32_System_Com"] }
 
 [[bin]]
 name = "gui2tui"

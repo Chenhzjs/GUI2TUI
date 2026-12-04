@@ -1,7 +1,6 @@
 use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::ExitStatus,
 };
@@ -178,7 +177,9 @@ impl ExternalTextSession {
     }
 }
 
+#[cfg(unix)]
 fn validate_original_path(path: &Path, open_file: &fs::File) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let path_metadata = fs::symlink_metadata(path)
         .map_err(|_| "handler removed the private interaction representation".to_owned())?;
     let open_metadata = open_file
@@ -192,6 +193,37 @@ fn validate_original_path(path: &Path, open_file: &fs::File) -> Result<(), Strin
         || path_metadata.dev() != open_metadata.dev()
         || path_metadata.ino() != open_metadata.ino()
     {
+        return Err("handler replaced the private interaction representation unsafely".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_original_path(path: &Path, open_file: &fs::File) -> Result<(), String> {
+    use crate::runtime::windows_files::open_private_file;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    fn identity(file: &fs::File) -> std::io::Result<(u32, u32, u32)> {
+        let mut metadata = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: The borrowed file handle and writable metadata are valid for this call.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut metadata) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok((
+            metadata.dwVolumeSerialNumber,
+            metadata.nFileIndexHigh,
+            metadata.nFileIndexLow,
+        ))
+    }
+
+    let current = open_private_file(path, false)
+        .map_err(|_| "cannot validate the private interaction representation".to_owned())?;
+    let current_identity =
+        identity(&current).map_err(|_| "cannot validate the handler result".to_owned())?;
+    if identity(open_file).ok() != Some(current_identity) {
         return Err("handler replaced the private interaction representation unsafely".into());
     }
     Ok(())

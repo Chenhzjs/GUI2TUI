@@ -44,7 +44,8 @@ pub struct PaletteEntry {
     action_evidence: Vec<String>,
     target_context: Option<String>,
     section: Option<ActionSection>,
-    query_word_suggestion: bool,
+    suggestion_basis: Option<&'static str>,
+    public_description: Option<String>,
     browse_target: Option<(RuntimeNodeId, BackendLocator)>,
 }
 
@@ -57,8 +58,37 @@ enum ActionSection {
 
 impl PaletteEntry {
     pub(crate) fn is_query_suggestion(&self) -> bool {
-        self.query_word_suggestion
+        self.suggestion_basis.is_some()
     }
+    pub(crate) fn is_public_hint(&self) -> bool {
+        self.suggestion_basis == Some("public_search_hint")
+    }
+
+    fn matches_public_hint(&self, query: &str) -> bool {
+        if self
+            .public_description
+            .as_deref()
+            .is_some_and(|text| matches_public_text(text, query, false))
+        {
+            return true;
+        }
+        // A complete label word may be part of a longer compound query. Keep
+        // this weaker evidence behind literal matches and ordinary word matches.
+        let query = query.trim().to_lowercase();
+        if !query.chars().all(char::is_alphabetic) {
+            return false;
+        }
+        let name = self.label.split(" #").next().unwrap_or(&self.label);
+        let name = name.split(" [").next().unwrap_or(name).to_lowercase();
+        name.split(|c: char| !c.is_alphabetic()).any(|word| {
+            word.chars().count() >= 4
+                && query
+                    .strip_prefix(word)
+                    .or_else(|| query.strip_suffix(word))
+                    .is_some_and(|rest| rest.chars().count() >= 3)
+        })
+    }
+
     pub(crate) fn section_label(&self) -> Option<&'static str> {
         self.section.map(|section| match section {
             ActionSection::Current => "Current object",
@@ -114,8 +144,16 @@ impl PaletteEntry {
 
     pub fn detail_text(&self) -> String {
         let mut text = self.short_label();
+        if self.is_public_hint() {
+            text.push_str("\nPublic source: ");
+            text.push_str(&self.label);
+            if let Some(description) = &self.public_description {
+                text.push_str("\nPublic description: ");
+                text.push_str(description);
+            }
+        }
         if !self.action_evidence.is_empty() {
-            text.push_str("\n");
+            text.push('\n');
             text.push_str(&self.action_evidence.join("\n"));
         }
         if let Some(presentation) = &self.action_presentation {
@@ -274,6 +312,13 @@ impl CommandPalette {
             entry,
             self.directory_preview_labels(self.selected).as_deref(),
         ))
+    }
+
+    pub(crate) fn match_basis(&self) -> &'static str {
+        self.entries
+            .first()
+            .and_then(|entry| entry.suggestion_basis)
+            .unwrap_or("literal_text")
     }
 
     pub(crate) fn has_word_suggestions(&self) -> bool {
@@ -685,11 +730,16 @@ impl CommandPalette {
         }
     }
 
-    pub(crate) fn set_target_contexts(&mut self, document: &crate::transcompile::document::TuiDocument) {
+    pub(crate) fn set_target_contexts(
+        &mut self,
+        document: &crate::transcompile::document::TuiDocument,
+    ) {
         if let Some(actions) = self.public_actions.as_mut() {
             for entry in actions {
                 if let Some((id, _)) = entry.runtime_target() {
                     entry.target_context = document.operation_target_context(id);
+                    entry.public_description =
+                        document.nodes.get(&id).and_then(|n| n.description.clone());
                 }
             }
             self.rebuild();
@@ -843,7 +893,8 @@ impl CommandPalette {
                     target_context: None,
                     action_evidence: vec![],
                     section: None,
-                    query_word_suggestion: false,
+                    suggestion_basis: None,
+                    public_description: None,
                     browse_target: None,
                 })
                 .collect(),
@@ -878,7 +929,18 @@ impl CommandPalette {
                     })
                     .cloned()
                     .map(|mut entry| {
-                        entry.query_word_suggestion = true;
+                        entry.suggestion_basis = Some("shared_query_words");
+                        entry
+                    })
+                    .collect();
+            }
+            if self.entries.is_empty() && self.can_suggest_words() {
+                self.entries = actions
+                    .iter()
+                    .filter(|entry| entry.matches_public_hint(&self.query))
+                    .cloned()
+                    .map(|mut entry| {
+                        entry.suggestion_basis = Some("public_search_hint");
                         entry
                     })
                     .collect();
@@ -914,7 +976,8 @@ impl CommandPalette {
                     target_context: None,
                     action_evidence: vec![],
                     section: None,
-                    query_word_suggestion: false,
+                    suggestion_basis: None,
+                    public_description: None,
                     browse_target: None,
                 })
                 .collect()
@@ -929,7 +992,7 @@ impl CommandPalette {
                     shares_query_word(&label, &self.query).then(|| {
                         let mut entry = command_entry(ranked.command);
                         entry.label = label;
-                        entry.query_word_suggestion = true;
+                        entry.suggestion_basis = Some("shared_query_words");
                         entry
                     })
                 })
@@ -1003,7 +1066,8 @@ fn browse_entries(
                     target_context: None,
                     action_evidence: vec![],
                     section: None,
-                    query_word_suggestion: false,
+                    suggestion_basis: None,
+                    public_description: None,
                     browse_target: None,
                 })
             }
@@ -1040,7 +1104,8 @@ fn command_entry(command: &SemanticCommand) -> PaletteEntry {
         target_context: None,
         action_evidence: vec![],
         section: None,
-        query_word_suggestion: false,
+        suggestion_basis: None,
+        public_description: None,
         browse_target: None,
     }
 }
@@ -1134,6 +1199,20 @@ mod tests {
                     PublicOperation::Action("click".into()),
                 ),
             ],
+        );
+        palette.set_query("Linewrap".into());
+        assert_eq!(palette.match_basis(), "public_search_hint");
+        assert_eq!(palette.entries()[0].label, "Wrap Lines");
+        palette.set_navigation_query("Linewrap".into(), None, true);
+        assert!(palette.entries().is_empty());
+        palette.public_actions.as_mut().unwrap()[0].public_description =
+            Some("Break long paragraphs".into());
+        palette.set_query("long paragraphs".into());
+        assert_eq!(palette.match_basis(), "public_search_hint");
+        assert!(
+            palette.entries()[0]
+                .detail_text()
+                .contains("Break long paragraphs")
         );
         palette.set_query("Status Bar".into());
         assert_eq!(palette.entries().len(), 1);

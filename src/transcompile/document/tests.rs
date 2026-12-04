@@ -1818,3 +1818,64 @@ fn checked_action_state_shows_known_values_and_omits_unknown_markers() {
         assert_eq!(presentation.target_checked_state.as_deref(), expected);
     }
 }
+
+#[test]
+fn unnamed_input_labels_identify_their_own_public_parent() {
+    let field = node("/entry", SemanticRole::TextInput, None, vec![]);
+    let para = node("/paragraph", SemanticRole::Paragraph, None, vec![]);
+    let fixture = Fixture::new(node(
+        "/window",
+        SemanticRole::Window,
+        Some("Window"),
+        vec![
+            node("/choice", SemanticRole::ComboBox, None, vec![field]),
+            node("/line", SemanticRole::Container, Some("Amount"), vec![para]),
+        ],
+    ));
+    let doc = build_document(&fixture.input()).unwrap();
+    let entry = doc.operation_label(fixture.id("/entry")).unwrap();
+    let paragraph = doc.operation_label(fixture.id("/paragraph")).unwrap();
+    assert!(entry.display_label.starts_with("ComboBox entry"));
+    assert_eq!(
+        entry.source_nodes,
+        vec![fixture.id("/entry"), fixture.id("/choice")]
+    );
+    assert_eq!(paragraph.display_label, "Amount · Paragraph");
+    assert_eq!(
+        paragraph.source_nodes,
+        vec![fixture.id("/paragraph"), fixture.id("/line")]
+    );
+}
+
+#[test]
+fn editable_values_are_state_and_never_fill_an_unnamed_control_title() {
+    for value in ["A1", "B2", ""] {
+        let mut field = node("/entry", SemanticRole::TextInput, None, vec![]);
+        field.value = Some(value.into());
+        field.text_input_kind = Some(TextInputKind::Plain);
+        let fixture = Fixture::new(node(
+            "/toolbar",
+            SemanticRole::Toolbar,
+            Some("Inputs"),
+            vec![field],
+        ));
+        let mut doc = build_document(&fixture.input()).unwrap();
+        let id = fixture.id("/entry");
+        assert_eq!(
+            doc.operation_label(id).unwrap().display_label,
+            "Unnamed TextInput"
+        );
+        doc.text_reads.insert(id, TextRead::Complete(value.into()));
+        assert_eq!(
+            doc.control_value_hint(id).unwrap(),
+            format!("value=\"{value}\"")
+        );
+        doc.text_reads.insert(id, TextRead::Unavailable);
+        assert_eq!(
+            doc.control_value_hint(id).unwrap(),
+            format!("preview=\"{value}\"")
+        );
+        doc.boundary_nodes.insert(id);
+        assert!(doc.control_value_hint(id).is_none());
+    }
+}

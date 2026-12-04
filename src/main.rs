@@ -584,7 +584,7 @@ async fn run(cli: Cli) -> Result<(), BackendError> {
                         signal.cancel();
                     });
                     let acquired = gui2tui::modality::runtime::acquire_snapshot(
-                        &backend,
+                        &backend.clone().into(),
                         &candidate,
                         &modality.resolution,
                         std::sync::Arc::new(

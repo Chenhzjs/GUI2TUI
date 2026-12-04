@@ -1,5 +1,8 @@
+#![cfg(unix)]
+
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::PermissionsExt;
 use std::{
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Output},
 };
@@ -96,6 +99,7 @@ fn launcher_registration_is_explicit_and_round_trips_argv() {
             .contains("No launchers registered")
     );
 }
+#[cfg(target_os = "linux")]
 #[test]
 fn doctor_json_failure_is_bounded_and_contents_free() {
     let temp = tempfile::tempdir().unwrap();
@@ -115,6 +119,7 @@ fn doctor_json_failure_is_bounded_and_contents_free() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn explicit_session_choice_controls_managed_descriptor_use() {
     let temp = tempfile::tempdir().unwrap();

@@ -15,8 +15,9 @@ pub use graph::{
     schedule_relation_candidates, targeted_relation_candidates,
 };
 pub use node::{
-    BackendLocator, BackendLocatorError, DebugInfo, Geometry, RuntimeNodeId, SemanticAction,
-    SemanticCapability, SemanticNode, SemanticRole, SemanticState, TextInputKind, TreeTruncation,
+    BackendLocator, BackendLocatorError, DebugInfo, Geometry, MacAxLocator, RuntimeNodeId,
+    SemanticAction, SemanticCapability, SemanticNode, SemanticRole, SemanticState, TextInputKind,
+    TreeTruncation, WindowsUiaLocator,
 };
 pub use relation::{
     BackendRelation, RelationState, SemanticRelation, SemanticRelationKind, SemanticRelationTarget,

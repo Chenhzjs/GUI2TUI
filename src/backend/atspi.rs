@@ -48,7 +48,21 @@ pub struct ApplicationRef {
     pub index: usize,
     pub name: String,
     pub backend_locator: BackendLocator,
-    object: ObjectRefOwned,
+}
+
+#[cfg(target_os = "macos")]
+impl ApplicationRef {
+    pub(crate) fn from_macos_ax(
+        index: usize,
+        name: String,
+        backend_locator: BackendLocator,
+    ) -> Self {
+        Self {
+            index,
+            name,
+            backend_locator,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,6 +184,11 @@ fn session_type(value: &Option<String>) -> &str {
 
 #[derive(Debug, Error)]
 pub enum BackendError {
+    #[cfg(any(target_os = "macos", windows))]
+    #[error("{0}")]
+    NativeAccessibility(String),
+    #[error("{0} is unavailable through the selected Accessibility backend")]
+    UnsupportedDesktopOperation(&'static str),
     #[error("No accessible AT-SPI desktop session found. {environment}.")]
     NoDesktopSession {
         environment: String,
@@ -466,6 +485,19 @@ pub struct RelationEnrichmentMetrics {
 }
 
 impl EventSubscription {
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) fn unavailable(capacity: usize) -> Self {
+        let (_, receiver) = tokio::sync::mpsc::channel(capacity.max(1));
+        Self {
+            receiver,
+            statistics: Arc::default(),
+            resync_required: Arc::default(),
+            dropped: Arc::default(),
+            notify: Arc::default(),
+            producer: None,
+        }
+    }
+
     /// Retire the producer owned by this application view and observe its exit.
     /// Receiver closure is an independent wakeup for the producer; abort is a
     /// bounded fallback, never a semantic cancellation mechanism.
@@ -725,7 +757,6 @@ impl AtspiBackend {
                         index: applications.len() + 1,
                         name,
                         backend_locator: id,
-                        object,
                     });
                 }
                 Err(error) => warn!(%error, "skipping stale AT-SPI application object"),
@@ -1117,8 +1148,7 @@ impl AtspiBackend {
         let enrichment_started = Instant::now();
         let mut records = fetch.records;
         let mut root_relationship_rpc_count = 0;
-        if let Ok(proxy) = application
-            .object
+        if let Ok(proxy) = object_ref_from_id(&application.backend_locator)?
             .as_accessible_proxy(self.connection.connection())
             .await
         {
@@ -1244,7 +1274,12 @@ impl AtspiBackend {
             timing: Default::default(),
         };
         let root = self
-            .build_node(application.object.clone(), 0, None, &mut context)
+            .build_node(
+                object_ref_from_id(&application.backend_locator)?,
+                0,
+                None,
+                &mut context,
+            )
             .await?;
         context.timing.nodes = context.nodes;
         context.timing.walk_wall_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -1855,13 +1890,33 @@ impl AtspiBackend {
             proxies.editable_text(),
         )
         .await?;
-        let accepted = dbus_operation(
-            self.operation_timeout,
-            "replace complete multiline text",
-            &encoded_id,
-            editable.set_text_contents(candidate),
-        )
-        .await?;
+        // Keep an existing prefix in place. Providers may retain it even when
+        // SetTextContents acknowledges replacing the entire field.
+        let suffix = candidate
+            .strip_prefix(&current)
+            .filter(|suffix| !current.is_empty() && !suffix.is_empty());
+        let mut accepted = false;
+        if let Some(suffix) = suffix {
+            accepted = dbus_operation(
+                self.operation_timeout,
+                "append missing multiline text",
+                &encoded_id,
+                editable.insert_text(current.chars().count() as i32, suffix, suffix.len() as i32),
+            )
+            .await?;
+            if !accepted && self.read_complete_multiline_text(locator).await? != expected {
+                return Err(BackendError::ComplexTextConflict(encoded_id));
+            }
+        }
+        if !accepted {
+            accepted = dbus_operation(
+                self.operation_timeout,
+                "replace complete multiline text",
+                &encoded_id,
+                editable.set_text_contents(candidate),
+            )
+            .await?;
+        }
         if !accepted {
             return Err(BackendError::TextUpdateRejected(encoded_id));
         }
@@ -5466,12 +5521,15 @@ fn node_id_from_ref(object: &ObjectRefOwned) -> Option<BackendLocator> {
 }
 
 fn object_ref_from_id(id: &BackendLocator) -> Result<ObjectRefOwned, BackendError> {
-    let name = UniqueName::try_from(id.bus_name().to_owned()).map_err(|_| {
-        crate::semantic::BackendLocatorError::InvalidBusName(id.bus_name().to_owned())
-    })?;
-    let path = ObjectPath::try_from(id.object_path().to_owned()).map_err(|_| {
-        crate::semantic::BackendLocatorError::InvalidObjectPath(id.object_path().to_owned())
-    })?;
+    let (bus, path) = id
+        .as_atspi()
+        .ok_or(BackendError::UnsupportedDesktopOperation(
+            "AT-SPI object lookup",
+        ))?;
+    let name = UniqueName::try_from(bus.to_owned())
+        .map_err(|_| crate::semantic::BackendLocatorError::InvalidBusName(bus.to_owned()))?;
+    let path = ObjectPath::try_from(path.to_owned())
+        .map_err(|_| crate::semantic::BackendLocatorError::InvalidObjectPath(path.to_owned()))?;
     Ok(ObjectRef::new_owned(name, path))
 }
 
@@ -6014,7 +6072,6 @@ mod tests {
                 index: index + 1,
                 name: name.to_owned(),
                 backend_locator: BackendLocator::new(":1.1", format!("/app/{index}")),
-                object: ObjectRefOwned::default(),
             })
             .collect()
     }
@@ -6071,7 +6128,6 @@ mod tests {
             index: 4,
             name: "Firefox".to_owned(),
             backend_locator: BackendLocator::new(":1.4", "/app/duplicate"),
-            object: ObjectRefOwned::default(),
         });
         assert!(matches!(
             AtspiBackend::select_application(&apps, Some("firefox"), None),

@@ -3,6 +3,8 @@
 //! and cooperative cancellation tokens, never mutable semantic state.
 pub mod artifacts;
 pub mod signals;
+#[cfg(windows)]
+pub mod windows_files;
 
 use crate::{modality::CancellationToken, semantic::BackendLocator};
 use serde::Serialize;

@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     collections::BTreeMap,
     fs,
     io::{self, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -192,7 +193,18 @@ impl Config {
         Ok(())
     }
     pub fn load(path: &Path) -> Result<Self, String> {
-        let file = match fs::File::open(path) {
+        #[cfg(unix)]
+        let opened = fs::File::open(path);
+        #[cfg(windows)]
+        let opened = (|| {
+            fs::symlink_metadata(path)?;
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::other("Configuration path has no parent"))?;
+            super::paths::verify_private_directory(parent)?;
+            crate::runtime::windows_files::open_private_file(path, false)
+        })();
+        let file = match opened {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(_) => return Err(format!("Cannot read {}; check permissions", path.display())),
@@ -225,13 +237,19 @@ impl Config {
     }
     pub fn init(path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
+            #[cfg(unix)]
             fs::create_dir_all(parent)?;
+            #[cfg(windows)]
+            crate::runtime::windows_files::create_private_dir(parent)?;
         }
+        #[cfg(unix)]
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(path)?;
+        #[cfg(windows)]
+        let mut file = crate::runtime::windows_files::create_private_file(path)?;
         file.write_all(EXAMPLE.as_bytes())?;
         file.sync_all()
     }
@@ -240,6 +258,7 @@ impl Config {
     /// pre-existing config-file symlink.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
+        #[cfg(unix)]
         if let Ok(metadata) = fs::symlink_metadata(path)
             && metadata.file_type().is_symlink()
         {
@@ -248,14 +267,29 @@ impl Config {
         let parent = path
             .parent()
             .ok_or_else(|| "Configuration path has no parent".to_owned())?;
+        #[cfg(unix)]
         fs::create_dir_all(parent).map_err(|_| "Cannot create configuration directory")?;
+        #[cfg(windows)]
+        {
+            use crate::runtime::windows_files::{create_private_dir, verify_private_file};
+            create_private_dir(parent).map_err(|_| "Cannot secure configuration directory")?;
+            match verify_private_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Err("Cannot safely replace existing configuration".into()),
+            }
+        }
         let mut temporary = tempfile::Builder::new()
             .prefix(".config-")
             .tempfile_in(parent)
             .map_err(|_| "Cannot create temporary configuration file")?;
+        #[cfg(unix)]
         temporary
             .as_file()
             .set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|_| "Cannot secure temporary configuration file")?;
+        #[cfg(windows)]
+        crate::runtime::windows_files::verify_private_file(temporary.path())
             .map_err(|_| "Cannot secure temporary configuration file")?;
         let encoded = toml::to_string_pretty(self)
             .map_err(|_| "Cannot serialize configuration".to_owned())?;
@@ -331,17 +365,30 @@ remote = true
     #[test]
     fn init_never_overwrites_and_readonly_config_loads() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("config.toml");
+        let path = temp.path().join("gui2tui").join("config.toml");
         Config::init(&path).unwrap();
         assert!(Config::init(&path).is_err());
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
         assert!(Config::load(&path).is_ok());
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
     }
 
     #[test]
     fn launcher_round_trip_and_validation() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("config.toml");
+        let path = temp.path().join("gui2tui").join("config.toml");
         let mut config = Config::default();
         config.launchers.insert(
             "chromium".into(),
@@ -355,6 +402,7 @@ remote = true
         );
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap().launchers, config.launchers);
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -366,6 +414,7 @@ remote = true
         assert!(config.validate().is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn save_refuses_config_symlink() {
         use std::os::unix::fs::symlink;

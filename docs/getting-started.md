@@ -1,6 +1,6 @@
 # Getting started with GUI2TUI
 
-GUI2TUI presents public Linux Accessibility semantics, spatial relationships
+GUI2TUI presents public Accessibility semantics, spatial relationships
 and verified operations as a responsive terminal application. It provides
 native controls, bounded Value adjustment, a document Reader and optional
 configured interaction for qualified complete plain text. Insufficient
@@ -10,17 +10,14 @@ remains an explicit continuous-reading projection.
 
 ## Choose your path
 
-GUI2TUI's stable public binary is v1.0.0. The repository currently contains
-the v1.1 development and qualification work, including the `v1.1.0-rc.1`
-version shown by a source build. That source version is not a separate public
-release archive. Use the release installation for normal use and the source
-build instructions only for development.
+GUI2TUI's stable Linux binary is v1.0.0. The source tree builds
+`v1.1.0-rc.1`, including the native [macOS AX](../README.md#macos-desktop-from-source)
+and [Windows UI Automation](../README.md#windows-desktop-from-source) desktop
+backends. Follow those source build instructions on macOS or Windows.
 
-Live operation requires Linux, a UTF-8 interactive terminal, and a GUI
-application that exposes public AT-SPI Accessibility semantics. You can use an
-existing desktop session or let GUI2TUI create a private Managed headless
-session. macOS can build and test the project, but cannot run the live Linux
-Accessibility path.
+On Linux, use a UTF-8 interactive terminal and a GUI application that exposes
+public AT-SPI Accessibility semantics. Connect to an existing desktop session
+or let GUI2TUI create a private Managed headless session.
 
 For the shortest repeatable first run, use Managed mode:
 

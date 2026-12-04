@@ -1,6 +1,6 @@
 //! Complete public Text acquisition, independent of Human Reader residency.
 use crate::{
-    backend::{AtspiBackend, BackendError},
+    backend::{BackendError, DesktopBackend},
     modality::CancellationToken,
     semantic::{RuntimeNodeId, SemanticCache},
     transcompile::{
@@ -20,7 +20,7 @@ pub struct FullTextMetrics {
 }
 
 pub async fn read_public_texts(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     cache: &SemanticCache,
     scopes: &InteractionScopes,
     cancel: &CancellationToken,

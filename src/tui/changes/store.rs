@@ -3,7 +3,7 @@ use super::experience::Experience;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -42,21 +42,13 @@ impl Store {
         }
         let mut lock_name = path.as_os_str().to_os_string();
         lock_name.push(".lock");
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options
-                .mode(0o600)
-                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
-        }
-        let lock = options
-            .open(PathBuf::from(lock_name))
-            .map_err(|e| e.to_string())?;
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        let lock = lock_archive(Path::new(&lock_name))
             .map_err(|e| format!("Relation archive already in use or lock unavailable: {e}"))?;
-        let memory = match File::open(&path) {
+        #[cfg(unix)]
+        let archive = File::open(&path);
+        #[cfg(windows)]
+        let archive = crate::runtime::windows_files::open_private_file(&path, false);
+        let memory = match archive {
             Ok(file) => {
                 let mut bytes = Vec::new();
                 file.take(16 * 1024 * 1024 + 4097)
@@ -105,6 +97,7 @@ impl Store {
             .and_then(|_| file.as_file().sync_all())
             .map_err(|e| e.to_string())?;
         file.persist(&self.path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         File::open(parent)
             .and_then(|f| f.sync_all())
             .map_err(|e| e.to_string())?;
@@ -112,12 +105,71 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(unix)]
+fn lock_archive(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn lock_archive(path: &Path) -> std::io::Result<File> {
+    use crate::runtime::windows_files::{
+        create_private_file, open_private_file, verify_private_dir,
+    };
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
+        System::IO::OVERLAPPED,
+    };
+
+    verify_private_dir(path.parent().expect("absolute archive lock path"))?;
+    let file = match create_private_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            open_private_file(path, true)
+        }
+        created => created,
+    }?;
+    let mut operation = OVERLAPPED::default();
+    // SAFETY: The handle and zero-offset operation are valid through the nonblocking call.
+    let locked = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut operation,
+        )
+    };
+    if locked == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(file)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn restart_lock_context_and_corruption_preserve_archive() {
         let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let path = {
+            let private = dir.path().join("private");
+            crate::runtime::windows_files::create_private_dir(&private).unwrap();
+            private.join("relations.json")
+        };
+        #[cfg(unix)]
         let path = dir.path().join("relations.json");
         let (mut store, _) = Store::open(&path, "fixture-v1").unwrap();
         store

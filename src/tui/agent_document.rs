@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     semantic::RelationState,
-    transcompile::document::{self, DocumentInput, MetadataRead, TuiDocument, ValueDomain},
+    transcompile::document::{self, DocumentInput, MetadataRead, TuiDocument},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -217,6 +217,7 @@ impl TuiApplication {
                     .collect();
                 visible.push(json!({"scene":hit.scene_id.get(),
                     "target":binding.runtime_id.get(),"label":element.label(),
+                    "target_context":self.document.operation_target_context(binding.runtime_id),
                     "operations":operations}));
             }
         }
@@ -294,12 +295,12 @@ impl TuiApplication {
                         .collect();
                     visible.push(
                         json!({"palette_selected":index==palette.selected(),"palette_index":index,
-                        "target":target.get(),"label":entry.label,"operations":operations}),
+                        "target":target.get(),"label":entry.label,"target_context":self.document.operation_target_context(target),"operations":operations}),
                     );
                 }
             }
             json!({"query":palette.query(),"selected_index":palette.selected(),
-                "match_basis":if palette.has_word_suggestions(){"shared_query_words"}else{"literal_text"},
+                "match_basis":palette.match_basis(),
                 "entries":palette.entries().len(),"visible_indices":range,
                 "selected_label":selected.map(|entry| &entry.label),
                 "mode":if palette.directory_active(){"public_source_directory"}else{"search_or_commands"},
@@ -628,36 +629,9 @@ impl TuiApplication {
             crate::content::materialize::read_public_texts(&self.backend, &cache, &scopes, cancel)
                 .await?;
         let values_started = Instant::now();
-        let mut values = BTreeMap::new();
-        let mut value_sources: Vec<_> = cache
-            .nodes()
-            .filter(|n| {
-                scopes.allows_node(n.runtime_id)
-                    && !document::secret_source(&cache, n.runtime_id)
-                    && n.debug.interfaces.iter().any(|i| i == "Value")
-            })
-            .map(|n| (n.runtime_id, n.backend_locator.clone()))
-            .collect();
-        value_sources.sort_by_key(|(id, _)| *id);
-        for (id, locator) in value_sources {
-            if cancel.is_cancelled() {
-                return Err("Document observation cancelled".into());
-            }
-            let domain = match self.backend.read_public_value_domain(&locator).await {
-                Ok((current, min, max, step))
-                    if [current, min, max, step].iter().all(|v| v.is_finite()) =>
-                {
-                    ValueDomain::Known {
-                        current,
-                        min,
-                        max,
-                        step,
-                    }
-                }
-                _ => ValueDomain::Unavailable,
-            };
-            values.insert(id, domain);
-        }
+        let values = super::collect_value_domains(&self.backend, &cache, &scopes, cancel, false)
+            .await
+            .map_err(|e| e.to_string())?;
         let values_ms = values_started.elapsed().as_secs_f64() * 1000.0;
         let metadata_started = Instant::now();
         let mut metadata = BTreeMap::new();

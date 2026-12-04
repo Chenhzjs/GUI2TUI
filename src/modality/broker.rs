@@ -559,6 +559,7 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn mapped_symlink_escape_and_directory_are_rejected() {
         let root = tempfile::tempdir().unwrap();

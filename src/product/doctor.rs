@@ -3,11 +3,15 @@ use super::{
     headless::{SessionSelection, SessionTopology},
     launcher, paths,
 };
+#[cfg(not(any(target_os = "macos", windows)))]
 use crate::backend::AtspiBackend;
+#[cfg(any(target_os = "macos", windows))]
+use crate::backend::DesktopBackend;
 use serde::Serialize;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     io::{self, IsTerminal, Write},
-    os::unix::fs::OpenOptionsExt,
     path::Path,
     time::{Duration, Instant},
 };
@@ -56,16 +60,29 @@ impl Report {
             ));
         }
         if verbose {
-            text.push_str(&format!("Bounded probe deadline: {} ms each; total {} ms. No raw D-Bus errors or environment addresses are collected.\n", PROBE_TIMEOUT.as_millis(), self.elapsed_ms));
+            let privacy = if cfg!(any(target_os = "macos", windows)) {
+                "Private application data is excluded."
+            } else {
+                "No raw D-Bus errors or environment addresses are collected."
+            };
+            text.push_str(&format!(
+                "Bounded probe deadline: {} ms each; total {} ms. {privacy}\n",
+                PROBE_TIMEOUT.as_millis(),
+                self.elapsed_ms
+            ));
         }
         text
     }
     pub fn write_private(&self, path: &Path) -> io::Result<()> {
+        #[cfg(unix)]
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(path)?;
+        #[cfg(windows)]
+        let mut file =
+            crate::runtime::windows_files::create_private_file(&std::path::absolute(path)?)?;
         serde_json::to_writer_pretty(&mut file, self)?;
         file.write_all(b"\n")?;
         file.sync_all()
@@ -83,7 +100,18 @@ fn availability(name: &'static str, result: Option<usize>) -> Check {
         Some(0) => check(
             name,
             Level::Warn,
-            "No accessible applications found. Start one in this same session, or save a launcher with `gui2tui app add`, then refresh (r). Installed binaries are not AT-SPI registrations.",
+            if cfg!(windows) {
+                "No accessible applications found. Open an application in the current Windows desktop session, then refresh (r)."
+            } else if cfg!(target_os = "macos") {
+                "No accessible applications found. Open an application in the current macOS desktop session, then refresh (r)."
+            } else {
+                "No accessible applications found. Start one in this same session, or save a launcher with `gui2tui app add`, then refresh (r). Installed binaries are not AT-SPI registrations."
+            },
+        ),
+        Some(count) if cfg!(any(target_os = "macos", windows)) => check(
+            name,
+            Level::Pass,
+            format!("{count} accessible application(s). The report includes the count only."),
         ),
         Some(count) => check(
             name,
@@ -93,7 +121,13 @@ fn availability(name: &'static str, result: Option<usize>) -> Check {
         None => check(
             name,
             Level::Fail,
-            "Desktop accessibility service unavailable. Use the same user's desktop session; check the session bus and AT-SPI packages, then retry.",
+            if cfg!(windows) {
+                "Windows UI Automation application enumeration failed or timed out. Run Doctor in the current desktop user's session."
+            } else if cfg!(target_os = "macos") {
+                "macOS Accessibility application enumeration failed or timed out. Run Doctor in the current desktop user's session."
+            } else {
+                "Desktop accessibility service unavailable. Use the same user's desktop session; check the session bus and AT-SPI packages, then retry."
+            },
         ),
     }
 }
@@ -110,37 +144,53 @@ fn installation_checks(selection: &SessionSelection) -> Vec<Check> {
         "The running GUI2TUI entry must be a readable executable file; no source checkout or Cargo runtime is required.",
     ));
 
-    let inspector = paths::companion("gui2tui-inspect");
-    checks.push(check(
-        "helper-inspector",
-        if inspector.is_ok() {
-            Level::Pass
-        } else {
-            Level::Fail
-        },
-        if inspector.is_ok() {
-            "Required private inspector is executable through the current installation layout."
-        } else {
-            "Required private inspector is missing or not executable. Reinstall GUI2TUI into one prefix; do not copy only bin/gui2tui."
-        },
-    ));
+    if cfg!(windows) {
+        checks.push(check(
+            "helper-managed-headless",
+            Level::Info,
+            "Managed Headless is a Linux feature. Windows operation uses the current desktop session.",
+        ));
+        return checks;
+    }
+    if cfg!(target_os = "macos") {
+        checks.push(check(
+            "helper-managed-headless",
+            Level::Info,
+            "Managed Headless is a Linux feature. Native macOS operation uses the current desktop session.",
+        ));
+    } else {
+        let inspector = paths::companion("gui2tui-inspect");
+        checks.push(check(
+            "helper-inspector",
+            if inspector.is_ok() {
+                Level::Pass
+            } else {
+                Level::Fail
+            },
+            if inspector.is_ok() {
+                "Required private inspector is executable through the current installation layout."
+            } else {
+                "Required private inspector is missing or not executable. Reinstall GUI2TUI into one prefix; do not copy only bin/gui2tui."
+            },
+        ));
 
-    let headless = paths::companion("headless-session");
-    checks.push(check(
-        "helper-managed-headless",
-        if headless.is_ok() {
-            Level::Pass
-        } else if selection.topology == SessionTopology::ManagedHeadless {
-            Level::Fail
-        } else {
-            Level::Warn
-        },
-        if headless.is_ok() {
-            "Managed Headless setup helper is executable. Its system dependencies are checked without installation when setup is requested."
-        } else {
-            "Managed Headless setup/recovery is unavailable because its helper is missing or not executable. Desktop operation can continue; reinstall before using `gui2tui setup`."
-        },
-    ));
+        let headless = paths::companion("headless-session");
+        checks.push(check(
+            "helper-managed-headless",
+            if headless.is_ok() {
+                Level::Pass
+            } else if selection.topology == SessionTopology::ManagedHeadless {
+                Level::Fail
+            } else {
+                Level::Warn
+            },
+            if headless.is_ok() {
+                "Managed Headless setup helper is executable. Its system dependencies are checked without installation when setup is requested."
+            } else {
+                "Managed Headless setup/recovery is unavailable because its helper is missing or not executable. Desktop operation can continue; reinstall before using `gui2tui setup`."
+            },
+        ));
+    }
 
     let local = paths::companion("gui2tui-local");
     checks.push(check(
@@ -188,6 +238,7 @@ fn installation_checks(selection: &SessionSelection) -> Vec<Check> {
     checks
 }
 
+#[cfg(not(windows))]
 fn configured_locale_is_utf8() -> Option<bool> {
     ["LC_ALL", "LC_CTYPE", "LANG"]
         .into_iter()
@@ -213,44 +264,61 @@ fn terminal_checks() -> Vec<Check> {
             "Doctor can run without a TTY, but the interactive TUI requires both stdin and stdout attached to one TTY/PTY."
         },
     )];
-    let term_usable = std::env::var("TERM").is_ok_and(|term| !term.is_empty() && term != "dumb");
-    checks.push(check(
-        "terminal-type",
-        if term_usable {
-            Level::Pass
-        } else if interactive {
-            Level::Fail
-        } else {
-            Level::Info
-        },
-        if term_usable {
-            "TERM is set and not `dumb`. Terminal-emulator-specific enhanced-key behavior is not qualified by this probe."
-        } else {
-            "TERM is absent or `dumb`. Non-interactive Doctor remains available, but do not start the TUI until a real terminal supplies a usable TERM."
-        },
-    ));
-    checks.push(match configured_locale_is_utf8() {
-        Some(true) => check(
-            "terminal-utf8",
-            Level::Pass,
-            "The active locale environment declares UTF-8.",
-        ),
-        Some(false) if interactive => check(
-            "terminal-utf8",
-            Level::Fail,
-            "The active locale environment does not declare UTF-8. Select an installed UTF-8 locale before starting the TUI.",
-        ),
-        Some(false) => check(
-            "terminal-utf8",
-            Level::Warn,
-            "The active locale environment does not declare UTF-8. Doctor can continue, but interactive TUI use requires UTF-8.",
-        ),
-        None => check(
+    #[cfg(not(windows))]
+    {
+        let term_usable =
+            std::env::var("TERM").is_ok_and(|term| !term.is_empty() && term != "dumb");
+        checks.push(check(
+            "terminal-type",
+            if term_usable {
+                Level::Pass
+            } else if interactive {
+                Level::Fail
+            } else {
+                Level::Info
+            },
+            if term_usable {
+                "TERM is set and not `dumb`. Terminal-emulator-specific enhanced-key behavior is not qualified by this probe."
+            } else {
+                "TERM is absent or `dumb`. Non-interactive Doctor remains available, but do not start the TUI until a real terminal supplies a usable TERM."
+            },
+        ));
+        checks.push(match configured_locale_is_utf8() {
+            Some(true) => check(
+                "terminal-utf8",
+                Level::Pass,
+                "The active locale environment declares UTF-8.",
+            ),
+            Some(false) if interactive => check(
+                "terminal-utf8",
+                Level::Fail,
+                "The active locale environment does not declare UTF-8. Select an installed UTF-8 locale before starting the TUI.",
+            ),
+            Some(false) => check(
+                "terminal-utf8",
+                Level::Warn,
+                "The active locale environment does not declare UTF-8. Doctor can continue, but interactive TUI use requires UTF-8.",
+            ),
+            None => check(
+                "terminal-utf8",
+                Level::Info,
+                "UTF-8 locale NOT CHECKED because LC_ALL, LC_CTYPE and LANG are unset.",
+            ),
+        });
+    }
+    #[cfg(windows)]
+    {
+        checks.push(check(
+            "terminal-type",
+            Level::Info,
+            "Windows uses its native terminal console interface.",
+        ));
+        checks.push(check(
             "terminal-utf8",
             Level::Info,
-            "UTF-8 locale NOT CHECKED because LC_ALL, LC_CTYPE and LANG are unset.",
-        ),
-    });
+            "Windows console text uses its Unicode interface.",
+        ));
+    }
     if interactive {
         checks.push(match crossterm::terminal::size() {
             Ok((width, height)) if width > 0 && height > 0 => check(
@@ -279,6 +347,7 @@ fn terminal_checks() -> Vec<Check> {
     checks
 }
 
+#[cfg(unix)]
 async fn endpoint_probe(socket: &Path) -> io::Result<bool> {
     use crate::modality::wire::{Request, Response};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -302,124 +371,8 @@ async fn endpoint_probe(socket: &Path) -> io::Result<bool> {
     ))
 }
 
-/// Only explicitly invoked by the user; never part of initial semantic bootstrap.
-pub async fn run(socket: Option<&Path>, selection: &SessionSelection) -> Report {
-    let started = Instant::now();
-    let mut checks = vec![check(
-        "platform",
-        if cfg!(target_os = "linux") {
-            Level::Pass
-        } else {
-            Level::Warn
-        },
-        if cfg!(target_os = "linux") {
-            "Linux runtime supported"
-        } else {
-            "Development/build platform only; live desktop operation requires Linux AT-SPI"
-        },
-    )];
-    checks.push(check(
-        "session-selection",
-        if selection.diagnostic.is_some() {
-            Level::Warn
-        } else {
-            Level::Info
-        },
-        match selection.diagnostic.as_deref() {
-            Some(diagnostic) => format!("Selected {}. {diagnostic}", selection.summary()),
-            None => format!(
-                "Selected {}. Session selection chooses connection environment only; application authority still requires a fresh current AT-SPI enumeration and explicit application selection.",
-                selection.summary()
-            ),
-        },
-    ));
-    checks.extend(installation_checks(selection));
-    let display = std::env::var_os("DISPLAY").is_some();
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let session = match std::env::var("XDG_SESSION_TYPE").as_deref() {
-        Ok("x11") => "X11",
-        Ok("wayland") => "Wayland",
-        _ => "unspecified",
-    };
-    checks.push(check("desktop", Level::Info, format!("Session={session}; DISPLAY set={display}; WAYLAND_DISPLAY set={wayland}. Missing display is valid for a headless terminal with access to a desktop's accessibility bus.")));
-    checks.push(check(
-        "wayland-capture",
-        Level::Info,
-        "Wayland static capture NOT IMPLEMENTED; semantic AT-SPI use is independent of capture.",
-    ));
-    if rustix::process::geteuid().as_raw() == 0 {
-        checks.push(check("user", Level::Warn, "Running as root; prefer the desktop user. Root does not grant access to another user's session."));
-    }
-    checks.extend(terminal_checks());
-    let config_ok = paths::config_path()
-        .ok()
-        .is_some_and(|path| Config::load(&path).is_ok());
-    checks.push(check(
-        "configuration",
-        if config_ok { Level::Pass } else { Level::Fail },
-        if config_ok {
-            "Valid configuration or defaults (no file required)"
-        } else {
-            "Invalid/unreadable configuration. Run gui2tui config check for path and line guidance."
-        },
-    ));
-    if let Some(config) = paths::config_path()
-        .ok()
-        .and_then(|path| Config::load(&path).ok())
-    {
-        checks.push(match config.interaction.complex_text.as_ref() {
-            None => check(
-                "external-text-handler",
-                Level::Info,
-                "No complex-text handler configured (valid). Core GUI2TUI remains available; qualified complex plain text stays read-only.",
-            ),
-            Some(handler) if launcher::validate_program(&handler.program).is_ok() => check(
-                "external-text-handler",
-                Level::Pass,
-                "Configured direct-argv handler is structurally valid and executable, with exactly one standalone {file}. It was not started and no candidate was created.",
-            ),
-            Some(_) => check(
-                "external-text-handler",
-                Level::Warn,
-                "Configured direct-argv handler is structurally valid but its program is unavailable or not executable. Core GUI2TUI remains available; fix that configured program before external editing.",
-            ),
-        });
-        let verified = config
-            .launchers
-            .values()
-            .filter(|entry| entry.verified)
-            .count();
-        let incompatible = config
-            .launchers
-            .values()
-            .filter(|entry| launcher::validate_launch_environment(&entry.program).is_err())
-            .count();
-        let unavailable = config
-            .launchers
-            .values()
-            .filter(|entry| launcher::validate_program(&entry.program).is_err())
-            .count();
-        checks.push(check(
-            "saved-launchers",
-            if incompatible == 0 && unavailable == 0 {
-                Level::Info
-            } else {
-                Level::Warn
-            },
-            format!(
-                "{} saved; {verified} verified by a prior AT-SPI launch; {} unverified; {unavailable} executable unavailable; {incompatible} incompatible with the current session/package isolation",
-                config.launchers.len(),
-                config.launchers.len().saturating_sub(verified),
-            ),
-        ));
-    }
-    let runtime = paths::runtime_dir();
-    checks.push(check("runtime-directory", if runtime.is_ok() { Level::Pass } else { Level::Fail }, "Requires a current-user-owned 0700 directory, no symlinks. When XDG_RUNTIME_DIR is absent, a verified private temporary fallback is used."));
-    let health = runtime.and_then(|path| crate::runtime::artifacts::health_counts(&path));
-    checks.push(match health {
-        Ok((namespaces, leased)) => check("artifact-ownership", Level::Pass, format!("Observed {namespaces} namespaces / {leased} live leases (scan bounded at 4096). No payload read or deletion; startup recovery separately validates complete ownership.")),
-        Err(_) => check("artifact-ownership", Level::Warn, "Artifact namespace cannot be safely inspected (permissions, transient or foreign entry). No deletion performed; inspect private runtime directory."),
-    });
+#[cfg(not(any(target_os = "macos", windows)))]
+async fn check_atspi_session(selection: &SessionSelection, checks: &mut Vec<Check>) {
     let dbus = tokio::time::timeout(PROBE_TIMEOUT, zbus::Connection::session()).await;
     match dbus {
         Ok(Ok(connection)) => {
@@ -530,6 +483,228 @@ pub async fn run(socket: Option<&Path>, selection: &SessionSelection) -> Report 
             ));
         }
     }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+async fn check_native_accessibility(checks: &mut Vec<Check>) {
+    #[cfg(target_os = "macos")]
+    let (name, connected, timed_out) = (
+        "accessibility-permission",
+        "The current process has macOS Accessibility permission.",
+        "macOS Accessibility setup timed out within the diagnostic probe.",
+    );
+    #[cfg(windows)]
+    let (name, connected, unavailable, timed_out) = (
+        "ui-automation",
+        "Connected to Windows UI Automation in the current desktop session.",
+        "Windows UI Automation is unavailable. Run Doctor in the current desktop user's session.",
+        "Windows UI Automation setup timed out within the diagnostic probe.",
+    );
+    let backend =
+        match tokio::time::timeout(PROBE_TIMEOUT, DesktopBackend::connect(PROBE_TIMEOUT)).await {
+            Ok(Ok(backend)) => {
+                checks.push(check(name, Level::Pass, connected));
+                backend
+            }
+            Ok(Err(_error)) => {
+                #[cfg(target_os = "macos")]
+                let unavailable = _error.to_string();
+                checks.push(check(name, Level::Fail, unavailable));
+                return;
+            }
+            Err(_) => {
+                checks.push(check(name, Level::Fail, timed_out));
+                return;
+            }
+        };
+    let count = tokio::time::timeout(PROBE_TIMEOUT, backend.applications())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map(|applications| applications.len());
+    checks.push(availability("accessible-applications", count));
+    checks.push(check(
+        "application-semantics",
+        Level::Info,
+        "Doctor counts applications. Verifying specific controls and operations requires selecting an application in the TUI.",
+    ));
+}
+
+/// Only explicitly invoked by the user; never part of initial semantic bootstrap.
+pub async fn run(socket: Option<&Path>, selection: &SessionSelection) -> Report {
+    let started = Instant::now();
+    let (level, platform) = match std::env::consts::OS {
+        "linux" => (Level::Pass, "Linux runtime supported"),
+        "macos" => (
+            Level::Pass,
+            "Native macOS Accessibility desktop runtime supported",
+        ),
+        "windows" => (
+            Level::Pass,
+            "Native Windows UI Automation desktop runtime supported",
+        ),
+        _ => (
+            Level::Warn,
+            "Live desktop operation requires Linux, macOS, or Windows",
+        ),
+    };
+    let mut checks = vec![check("platform", level, platform)];
+    checks.push(check(
+        "session-selection",
+        if selection.diagnostic.is_some() {
+            Level::Warn
+        } else {
+            Level::Info
+        },
+        match selection.diagnostic.as_deref() {
+            Some(diagnostic) => format!("Selected {}. {diagnostic}", selection.summary()),
+            None if cfg!(windows) => format!(
+                "Selected {}. Application authority requires fresh Windows UI Automation enumeration and explicit application selection.",
+                selection.summary()
+            ),
+            None if cfg!(target_os = "macos") => format!(
+                "Selected {}. Application authority requires a fresh macOS Accessibility enumeration and explicit application selection.",
+                selection.summary()
+            ),
+            None => format!(
+                "Selected {}. Session selection chooses connection environment only; application authority still requires a fresh current AT-SPI enumeration and explicit application selection.",
+                selection.summary()
+            ),
+        },
+    ));
+    checks.extend(installation_checks(selection));
+    if cfg!(windows) {
+        checks.push(check(
+            "desktop",
+            Level::Info,
+            "The native backend uses the current user's interactive Windows desktop session.",
+        ));
+    } else if cfg!(target_os = "macos") {
+        checks.push(check(
+            "desktop",
+            Level::Info,
+            "The native backend uses the current user's macOS desktop session.",
+        ));
+    } else {
+        let display = std::env::var_os("DISPLAY").is_some();
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let session = match std::env::var("XDG_SESSION_TYPE").as_deref() {
+            Ok("x11") => "X11",
+            Ok("wayland") => "Wayland",
+            _ => "unspecified",
+        };
+        checks.push(check("desktop", Level::Info, format!("Session={session}; DISPLAY set={display}; WAYLAND_DISPLAY set={wayland}. Missing display is valid for a headless terminal with access to a desktop's accessibility bus.")));
+        checks.push(check(
+            "wayland-capture",
+            Level::Info,
+            "Wayland static capture NOT IMPLEMENTED; semantic AT-SPI use is independent of capture.",
+        ));
+    }
+    #[cfg(unix)]
+    if rustix::process::geteuid().as_raw() == 0 {
+        checks.push(check("user", Level::Warn, "Running as root; prefer the desktop user. Root does not grant access to another user's session."));
+    }
+    checks.extend(terminal_checks());
+    let config_ok = paths::config_path()
+        .ok()
+        .is_some_and(|path| Config::load(&path).is_ok());
+    checks.push(check(
+        "configuration",
+        if config_ok { Level::Pass } else { Level::Fail },
+        if config_ok {
+            "Valid configuration or defaults (no file required)"
+        } else {
+            "Invalid/unreadable configuration. Run gui2tui config check for path and line guidance."
+        },
+    ));
+    if let Some(config) = paths::config_path()
+        .ok()
+        .and_then(|path| Config::load(&path).ok())
+    {
+        checks.push(match config.interaction.complex_text.as_ref() {
+            None => check(
+                "external-text-handler",
+                Level::Info,
+                "No complex-text handler configured (valid). Core GUI2TUI remains available; qualified complex plain text stays read-only.",
+            ),
+            Some(handler) if launcher::validate_program(&handler.program).is_ok() => check(
+                "external-text-handler",
+                Level::Pass,
+                "Configured direct-argv handler is structurally valid and executable, with exactly one standalone {file}. It was not started and no candidate was created.",
+            ),
+            Some(_) => check(
+                "external-text-handler",
+                Level::Warn,
+                "Configured direct-argv handler is structurally valid but its program is unavailable or not executable. Core GUI2TUI remains available; fix that configured program before external editing.",
+            ),
+        });
+        #[cfg(windows)]
+        checks.push(check(
+            "saved-launchers",
+            Level::Info,
+            "Windows application selection uses applications already open on the desktop.",
+        ));
+        #[cfg(not(windows))]
+        {
+            let verified = config
+                .launchers
+                .values()
+                .filter(|entry| entry.verified)
+                .count();
+            let incompatible = config
+                .launchers
+                .values()
+                .filter(|entry| launcher::validate_launch_environment(&entry.program).is_err())
+                .count();
+            let unavailable = config
+                .launchers
+                .values()
+                .filter(|entry| launcher::validate_program(&entry.program).is_err())
+                .count();
+            checks.push(check(
+                "saved-launchers",
+                if incompatible == 0 && unavailable == 0 {
+                    Level::Info
+                } else {
+                    Level::Warn
+                },
+                format!(
+                    "{} saved; {verified} verified by a prior AT-SPI launch; {} unverified; {unavailable} executable unavailable; {incompatible} incompatible with the current session/package isolation",
+                    config.launchers.len(),
+                    config.launchers.len().saturating_sub(verified),
+                ),
+            ));
+        }
+    }
+    let runtime = paths::runtime_dir();
+    checks.push(check(
+        "runtime-directory",
+        if runtime.is_ok() { Level::Pass } else { Level::Fail },
+        if cfg!(windows) {
+            "The current user's LocalAppData runtime directory requires a verified private access-control list."
+        } else {
+            "Requires a current-user-owned 0700 directory, no symlinks. When XDG_RUNTIME_DIR is absent, a verified private temporary fallback is used."
+        },
+    ));
+    let health = runtime.and_then(|path| crate::runtime::artifacts::health_counts(&path));
+    checks.push(match health {
+        Ok((namespaces, leased)) => check("artifact-ownership", Level::Pass, format!("Observed {namespaces} namespaces / {leased} live leases (scan bounded at 4096). No payload read or deletion; startup recovery separately validates complete ownership.")),
+        Err(_) => check("artifact-ownership", Level::Warn, "Artifact namespace cannot be safely inspected (permissions, transient or foreign entry). No deletion performed; inspect private runtime directory."),
+    });
+    #[cfg(any(target_os = "macos", windows))]
+    check_native_accessibility(&mut checks).await;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    check_atspi_session(selection, &mut checks).await;
+    #[cfg(windows)]
+    {
+        let _ = socket;
+        checks.push(check(
+            "same-host-endpoint",
+            Level::Info,
+            "The same-host modality endpoint uses Unix sockets. Windows UI Automation remains available.",
+        ));
+    }
+    #[cfg(unix)]
     if let Some(socket) = socket {
         let connected = matches!(
             tokio::time::timeout(PROBE_TIMEOUT, endpoint_probe(socket)).await,
@@ -577,6 +752,7 @@ mod tests {
         report.write_private(&path).unwrap();
         assert!(report.write_private(&path).is_err());
     }
+    #[cfg(unix)]
     #[tokio::test]
     async fn hung_probe_deadline_is_bounded() {
         use tokio::io::AsyncReadExt;

@@ -20,7 +20,7 @@ use crate::backend::{
     text_evidence::{TextReadbackEvidence, has_ambiguous_padding},
 };
 use crate::{
-    backend::{AtspiBackend, BackendError},
+    backend::{AtspiBackend, BackendError, DesktopBackend},
     capability::{KeyIdentity, KeyboardPrimitive},
     semantic::{
         BackendLocator, CachedSemanticNode, RuntimeNodeId, SemanticAction, SemanticCache,
@@ -54,7 +54,10 @@ pub enum SemanticActionKind {
 /// `semantic::SemanticAction`; this type represents the user's intent instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SemanticActuation {
-    Edit(String),
+    Edit {
+        desired: String,
+        expected: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +78,7 @@ pub struct TextTargetBinding {
 pub enum TextEditStrategy {
     AtspiSetContents,
     AtspiDeleteAndInsert,
+    NativeAccessibilitySetValue,
     NativeKeyboardReplace,
 }
 
@@ -241,7 +245,7 @@ trait EditableTextBackend: Send + Sync {
 }
 
 struct ObservedTextBackend<'a> {
-    backend: &'a AtspiBackend,
+    backend: &'a DesktopBackend,
     observation: Option<TextReadbackObservation>,
     evidence: std::sync::Mutex<Option<TextReadbackEvidence>>,
 }
@@ -253,7 +257,7 @@ impl EditableTextBackend for ObservedTextBackend<'_> {
         target: &BackendLocator,
         text: &str,
     ) -> Result<(), BackendError> {
-        self.backend.deliver_set_text_contents(target, text).await
+        self.backend.deliver_text(target, None, text).await
     }
 
     async fn deliver_delete_and_insert(
@@ -264,8 +268,14 @@ impl EditableTextBackend for ObservedTextBackend<'_> {
     ) -> Result<(), BackendError> {
         // Mutation offsets belong to the exposed Text representation, even
         // when a literal event/readback proof is available to the caller.
-        let exposed = self.backend.read_authoritative_text(target).await?;
-        self.backend
+        let backend = self
+            .backend
+            .as_atspi()
+            .ok_or(BackendError::UnsupportedDesktopOperation(
+                "EditableText range replacement",
+            ))?;
+        let exposed = backend.read_authoritative_text(target).await?;
+        backend
             .deliver_delete_and_insert_text(target, exposed.chars().count(), text)
             .await
     }
@@ -290,11 +300,13 @@ impl EditableTextBackend for ObservedTextBackend<'_> {
     }
 
     fn readback_is_unambiguous(&self, text: &str) -> bool {
-        self.evidence
-            .lock()
-            .expect("verified text evidence")
-            .as_ref()
-            .is_some_and(|e| e.literal_text == text)
+        self.backend.as_atspi().is_none()
+            || self
+                .evidence
+                .lock()
+                .expect("verified text evidence")
+                .as_ref()
+                .is_some_and(|e| e.literal_text == text)
             || !has_ambiguous_padding(text)
     }
 }
@@ -347,6 +359,7 @@ pub enum WindowResolutionConfidence {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowTarget {
+    pub is_dialog: bool,
     pub accessible_node_id: RuntimeNodeId,
     pub accessible_locator: BackendLocator,
     pub process_id: Option<u32>,
@@ -432,8 +445,13 @@ impl NativeWindowResolver for X11WindowResolver {
             intern_atom(&connection, b"_NET_WM_PID").map_err(NativeWindowResolveError::Protocol)?;
         let window_type = intern_atom(&connection, b"_NET_WM_WINDOW_TYPE")
             .map_err(NativeWindowResolveError::Protocol)?;
-        let normal_window_type = intern_atom(&connection, b"_NET_WM_WINDOW_TYPE_NORMAL")
-            .map_err(NativeWindowResolveError::Protocol)?;
+        let expected_type = if target.is_dialog {
+            b"_NET_WM_WINDOW_TYPE_DIALOG".as_slice()
+        } else {
+            b"_NET_WM_WINDOW_TYPE_NORMAL".as_slice()
+        };
+        let expected_window_type =
+            intern_atom(&connection, expected_type).map_err(NativeWindowResolveError::Protocol)?;
         let mut windows = property_values(&connection, root, client_list)
             .map_err(NativeWindowResolveError::Protocol)?;
         if windows.is_empty() {
@@ -447,7 +465,7 @@ impl NativeWindowResolver for X11WindowResolver {
                 .collect();
         }
         let mut matches = Vec::new();
-        let mut normal_matches = Vec::new();
+        let mut typed_matches = Vec::new();
         for window in windows {
             let Some(candidate_pid) = property_values(&connection, window, wm_pid)
                 .map_err(NativeWindowResolveError::Protocol)?
@@ -460,9 +478,9 @@ impl NativeWindowResolver for X11WindowResolver {
                 matches.push(window);
                 if property_values(&connection, window, window_type)
                     .map_err(NativeWindowResolveError::Protocol)?
-                    .contains(&normal_window_type)
+                    .contains(&expected_window_type)
                 {
-                    normal_matches.push(window);
+                    typed_matches.push(window);
                 }
             }
         }
@@ -471,8 +489,8 @@ impl NativeWindowResolver for X11WindowResolver {
         // windows alongside its actual top-level window. Prefer the public
         // EWMH normal-window classification, while retaining ambiguity refusal
         // when more than one normal window belongs to the process.
-        if !normal_matches.is_empty() {
-            matches = normal_matches;
+        if target.is_dialog || !typed_matches.is_empty() {
+            matches = typed_matches;
         }
         match matches.as_slice() {
             [window] => Ok(NativeWindowHandle::X11(u64::from(*window))),
@@ -1042,7 +1060,7 @@ impl NativeInputDelivery {
 
     pub async fn read_authoritative_text(
         &self,
-        backend: &AtspiBackend,
+        backend: &DesktopBackend,
         cache: &SemanticCache,
         binding: &SceneBinding,
     ) -> Result<(TextTargetBinding, String), ActuationError> {
@@ -1062,13 +1080,13 @@ impl NativeInputDelivery {
     /// readback exactly matches the requested value.
     pub async fn edit(
         &self,
-        backend: &AtspiBackend,
+        backend: &DesktopBackend,
         cache: &SemanticCache,
         binding: &SceneBinding,
         action: SemanticActuation,
         authority: &dyn Fn() -> Result<(), ActuationError>,
     ) -> Result<TextEditResult, ActuationError> {
-        let SemanticActuation::Edit(desired) = action;
+        let SemanticActuation::Edit { desired, expected } = action;
         let targets = resolve_text_targets(cache, binding)?;
         authority()?;
         let target = targets.source_target.runtime_id;
@@ -1085,19 +1103,65 @@ impl NativeInputDelivery {
         };
         let mut observed_backend = ObservedTextBackend {
             backend,
-            observation: match backend
-                .observe_text_readback(&targets.readback_target.locator)
-                .await
-            {
-                Ok(observation) => Some(observation),
-                Err(error) => {
-                    debug!(%error, "operation text evidence unavailable; retaining strict raw readback");
-                    None
-                }
+            observation: match backend.as_atspi() {
+                Some(atspi) => atspi
+                    .observe_text_readback(&targets.readback_target.locator)
+                    .await
+                    .ok(),
+                None => None,
             },
             evidence: std::sync::Mutex::new(None),
         };
         authority()?;
+        let Some(atspi) = backend.as_atspi() else {
+            let readback_error = |error: BackendError| ActuationError::TextReadbackFailed {
+                target,
+                reason: error.to_string(),
+            };
+            let previous = backend
+                .read_authoritative_text(&targets.readback_target.locator)
+                .await
+                .map_err(readback_error)?;
+            if expected.is_some_and(|expected| expected != previous) {
+                return Err(readback_error(BackendError::ComplexTextConflict(
+                    targets.readback_target.locator.encode(),
+                )));
+            }
+            if previous != desired {
+                authority()?;
+                backend
+                    .deliver_text(&targets.edit_target.locator, Some(&previous), &desired)
+                    .await
+                    .map_err(readback_error)?;
+            }
+            let verification = wait_for_text_readback(
+                &observed_backend,
+                &targets.readback_target.locator,
+                &desired,
+            )
+            .await
+            .map_err(readback_error)?;
+            if previous != desired {
+                trace.attempts.push(TextEditAttempt {
+                    strategy: TextEditStrategy::NativeAccessibilitySetValue,
+                    delivery: TextEditDelivery::Accepted,
+                    observed_characters: Some(verification.observed.chars().count()),
+                    verified: verification.verified,
+                    detail: None,
+                });
+            }
+            if !verification.verified {
+                return Err(ActuationError::TextEditNotVerified(target));
+            }
+            authority()?;
+            trace.verified = true;
+            log_text_edit_trace(&trace);
+            return Ok(TextEditResult {
+                observed_text: verification.observed,
+                trace,
+                readback_evidence: None,
+            });
+        };
         let accessibility = try_accessibility_text_edit(
             &observed_backend,
             &targets,
@@ -1138,7 +1202,7 @@ impl NativeInputDelivery {
             ));
         }
         let prepared = self
-            .prepare_native_input(backend, cache, target, focus_node)
+            .prepare_native_input(atspi, cache, target, focus_node)
             .await?;
         trace.window = Some(prepared.window.clone());
         trace.native_window = Some(prepared.native_window.clone());
@@ -1153,7 +1217,7 @@ impl NativeInputDelivery {
                 .native_text
                 .replace_text("")
                 .map_err(|error| ActuationError::KeyboardBackendUnavailable(error.to_string()))?;
-            let cleared = wait_for_text_readback(backend, &targets.readback_target.locator, "")
+            let cleared = wait_for_text_readback(atspi, &targets.readback_target.locator, "")
                 .await
                 .map_err(|error| ActuationError::TextReadbackFailed {
                     target,
@@ -1163,9 +1227,9 @@ impl NativeInputDelivery {
                 return Err(ActuationError::TextEditNotVerified(target));
             }
             authority()?;
-            self.prepare_native_input(backend, cache, target, focus_node)
+            self.prepare_native_input(atspi, cache, target, focus_node)
                 .await?;
-            observed_backend.observation = backend
+            observed_backend.observation = atspi
                 .observe_text_readback(&targets.readback_target.locator)
                 .await
                 .ok();
@@ -1230,11 +1294,16 @@ impl NativeInputDelivery {
     /// trace label to Submit, even when the GUI consequence resembles one.
     pub async fn deliver_raw_enter(
         &self,
-        backend: &AtspiBackend,
+        backend: &DesktopBackend,
         cache: &SemanticCache,
         binding: &SceneBinding,
         authority: &dyn Fn() -> Result<(), ActuationError>,
     ) -> Result<ActuationTrace, ActuationError> {
+        let backend = backend.as_atspi().ok_or_else(|| {
+            ActuationError::KeyboardBackendUnavailable(
+                "Raw Enter is unavailable through this Accessibility backend".into(),
+            )
+        })?;
         self.native_key(
             backend,
             cache,
@@ -1277,7 +1346,8 @@ impl NativeInputDelivery {
         let window_node = resolve_owning_window(cache, target).ok_or_else(|| {
             ActuationError::WindowResolveFailed {
                 target,
-                reason: "no Window ancestor in the current semantic cache".to_owned(),
+                reason: "no owning window or top-level dialog in the current semantic cache"
+                    .to_owned(),
             }
         })?;
         let process_id = backend
@@ -1288,6 +1358,7 @@ impl NativeInputDelivery {
                 reason: error.to_string(),
             })?;
         let window = WindowTarget {
+            is_dialog: window_node.role == crate::semantic::SemanticRole::Dialog,
             accessible_node_id: window_node.runtime_id,
             accessible_locator: window_node.backend_locator.clone(),
             process_id: Some(process_id),
@@ -1918,7 +1989,13 @@ fn resolve_owning_window(
     for _ in 0..64 {
         let id = current?;
         let node = cache.node(id)?;
-        if node.role == crate::semantic::SemanticRole::Window {
+        if node.role == crate::semantic::SemanticRole::Window
+            || (node.role == crate::semantic::SemanticRole::Dialog
+                && node
+                    .parent
+                    .and_then(|id| cache.node(id))
+                    .is_some_and(|p| p.role == crate::semantic::SemanticRole::Application))
+        {
             return Some(node);
         }
         current = node.parent;
@@ -2411,6 +2488,28 @@ mod tests {
                 .backend_locator
                 .object_path(),
             "/window"
+        );
+    }
+
+    #[test]
+    fn top_level_dialog_owns_its_editor_even_with_a_sibling_window() {
+        let mut app = test_node("/app", SemanticRole::Application);
+        let mut dialog = test_node("/dialog", SemanticRole::Dialog);
+        dialog
+            .children
+            .push(test_node("/editor", SemanticRole::TextInput));
+        app.children.push(test_node("/frame", SemanticRole::Window));
+        app.children.push(dialog);
+        let cache = SemanticCache::from_snapshot(app).unwrap();
+        let editor = cache
+            .runtime_id(&BackendLocator::new(":1.2", "/editor"))
+            .unwrap();
+        assert_eq!(
+            resolve_owning_window(&cache, editor)
+                .unwrap()
+                .backend_locator
+                .object_path(),
+            "/dialog"
         );
     }
 

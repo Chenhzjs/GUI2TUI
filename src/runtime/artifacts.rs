@@ -2,12 +2,16 @@
 //! registered regular files of an unlocked, marked namespace. Never recursive
 //! deletion, glob cleanup, PID guessing, or following symlinks.
 use super::RuntimeSessionId;
+#[cfg(windows)]
+use super::windows_files;
+#[cfg(unix)]
 use rustix::fs::{FlockOperation, OFlags, flock};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -33,6 +37,7 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+#[cfg(unix)]
 fn nofollow(path: &Path, write: bool) -> io::Result<File> {
     fs::OpenOptions::new()
         .read(true)
@@ -40,6 +45,12 @@ fn nofollow(path: &Path, write: bool) -> io::Result<File> {
         .custom_flags(OFlags::NOFOLLOW.bits() as i32)
         .open(path)
 }
+#[cfg(windows)]
+fn nofollow(path: &Path, write: bool) -> io::Result<File> {
+    windows_files::open_private_file(path, write)
+}
+
+#[cfg(unix)]
 fn private_owned(path: &Path, directory: bool) -> io::Result<()> {
     let m = fs::symlink_metadata(path)?;
     if m.uid() != rustix::process::geteuid().as_raw()
@@ -51,23 +62,90 @@ fn private_owned(path: &Path, directory: bool) -> io::Result<()> {
     }
     Ok(())
 }
-fn root_in(base: &Path) -> io::Result<PathBuf> {
-    let root = base.join(format!(
+#[cfg(windows)]
+fn private_owned(path: &Path, directory: bool) -> io::Result<()> {
+    if directory {
+        windows_files::verify_private_dir(path)
+    } else {
+        windows_files::verify_private_file(path)
+    }
+}
+
+#[cfg(unix)]
+fn owned_root(base: &Path) -> PathBuf {
+    base.join(format!(
         "gui2tui-owned-{}",
         rustix::process::geteuid().as_raw()
-    ));
-    match fs::DirBuilder::new().mode(0o700).create(&root) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
+    ))
+}
+
+#[cfg(windows)]
+fn owned_root(base: &Path) -> PathBuf {
+    base.join("gui2tui-owned")
+}
+
+fn root_in(base: &Path) -> io::Result<PathBuf> {
+    let root = owned_root(base);
+    #[cfg(unix)]
+    {
+        match fs::DirBuilder::new().mode(0o700).create(&root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        private_owned(&root, true)?;
     }
-    private_owned(&root, true)?;
+    #[cfg(windows)]
+    windows_files::create_private_dir(&root)?;
     Ok(root)
 }
-use std::os::unix::fs::DirBuilderExt;
+
+#[cfg(unix)]
+fn create_private_file(path: &Path, read: bool) -> io::Result<File> {
+    fs::OpenOptions::new()
+        .read(read)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(windows)]
+fn create_private_file(path: &Path, _read: bool) -> io::Result<File> {
+    windows_files::create_private_file(path)
+}
+
+#[cfg(unix)]
+fn lock_file(file: &File, exclusive: bool) -> io::Result<()> {
+    let mode = if exclusive {
+        FlockOperation::NonBlockingLockExclusive
+    } else {
+        FlockOperation::NonBlockingLockShared
+    };
+    flock(file, mode).map_err(Into::into)
+}
+
+#[cfg(windows)]
+use windows_files::lock_file;
+
+#[cfg(unix)]
+fn persist_manifest(pending: &Path, directory: &Path) -> io::Result<()> {
+    fs::rename(pending, directory.join("ownership.json"))?;
+    File::open(directory)?.sync_all()
+}
+
+#[cfg(windows)]
+fn persist_manifest(pending: &Path, directory: &Path) -> io::Result<()> {
+    windows_files::replace_file(pending, &directory.join("ownership.json"))
+}
 
 pub struct OwnedArtifactDirectory {
+    // Close the Windows lease handle before the directory's destructor tries
+    // to remove its files. This namespace is idle once its owner is dropped.
+    #[cfg(windows)]
+    _lease: File,
     directory: tempfile::TempDir,
+    #[cfg(unix)]
     _lease: File,
     ownership: Ownership,
 }
@@ -119,19 +197,17 @@ impl OwnedArtifactDirectory {
         if namespaces >= MAX_OWNED_NAMESPACES {
             return Err(io::Error::other("owned artifact namespace limit"));
         }
-        let directory = tempfile::Builder::new()
-            .prefix("operation-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(root)?;
-        let lease = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(directory.path().join("lease"))?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("operation-");
+        #[cfg(unix)]
+        builder.permissions(fs::Permissions::from_mode(0o700));
+        let directory = builder.tempdir_in(root)?;
+        #[cfg(windows)]
+        private_owned(directory.path(), true)?;
+        let lease = create_private_file(&directory.path().join("lease"), true)?;
         // Shared live leases allow a TTL reaper to take ownership before the
         // producer releases its lease. Recovery always requires exclusive access.
-        flock(&lease, FlockOperation::NonBlockingLockShared)?;
+        lock_file(&lease, false)?;
         let ownership = Ownership {
             marker: MARKER.into(),
             session: serde_json::to_string(&session)?,
@@ -179,12 +255,7 @@ impl OwnedArtifactDirectory {
         self.persist()?;
         debug_crash_failpoint("B");
         let path = self.path().join(name);
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let file = create_private_file(&path, true)?;
         Ok(OwnedArtifactFile {
             file,
             path,
@@ -193,24 +264,19 @@ impl OwnedArtifactDirectory {
     }
     fn persist(&self) -> io::Result<()> {
         let pending = self.path().join("ownership.pending");
-        let mut tmp = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&pending)?;
+        let mut tmp = create_private_file(&pending, false)?;
         serde_json::to_writer(&mut tmp, &self.ownership)?;
         tmp.flush()?;
         tmp.sync_all()?;
-        fs::rename(pending, self.path().join("ownership.json"))?;
-        File::open(self.path())?.sync_all()?;
-        Ok(())
+        drop(tmp);
+        persist_manifest(&pending, self.path())
     }
 
     pub(crate) fn reaper_lease(directory: &Path) -> io::Result<File> {
         private_owned(directory, true)?;
         private_owned(&directory.join("lease"), false)?;
         let lease = nofollow(&directory.join("lease"), true)?;
-        flock(&lease, FlockOperation::NonBlockingLockShared)?;
+        lock_file(&lease, false)?;
         private_owned(&directory.join("ownership.json"), false)?;
         let ownership: Ownership = serde_json::from_reader(
             nofollow(&directory.join("ownership.json"), false)?.take(65536),
@@ -291,26 +357,26 @@ pub(crate) fn debug_crash_failpoint(_: &str) {}
 /// A crashed namespace is reclaimed on the next startup, not by a scan loop.
 pub fn recover_abandoned() -> io::Result<usize> {
     let count = recover_in(&root_in(&crate::product::paths::runtime_dir()?)?)?;
-    // Upgrade compatibility: inspect only the exact previous owned namespace,
-    // with the same marker/lease/UID rules. Never scan arbitrary temp entries.
-    let legacy = std::env::temp_dir().join(format!(
-        "gui2tui-owned-{}",
-        rustix::process::geteuid().as_raw()
-    ));
-    if legacy.exists() {
-        Ok(count + recover_in(&legacy)?)
-    } else {
-        Ok(count)
+    #[cfg(windows)]
+    return Ok(count);
+
+    #[cfg(unix)]
+    {
+        // Upgrade compatibility: inspect only the exact previous owned namespace,
+        // with the same marker/lease/UID rules. Never scan arbitrary temp entries.
+        let legacy = owned_root(&std::env::temp_dir());
+        if legacy.exists() {
+            Ok(count + recover_in(&legacy)?)
+        } else {
+            Ok(count)
+        }
     }
 }
 
 /// Read-only, contents-free diagnostics. No payload/manifest bodies, no cleanup.
 /// The lease count is a point-in-time observation, not permission to scavenge.
 pub fn health_counts(base: &Path) -> io::Result<(usize, usize)> {
-    let root = base.join(format!(
-        "gui2tui-owned-{}",
-        rustix::process::geteuid().as_raw()
-    ));
+    let root = owned_root(base);
     if !root.exists() {
         return Ok((0, 0));
     }
@@ -322,14 +388,14 @@ pub fn health_counts(base: &Path) -> io::Result<(usize, usize)> {
         private_owned(&path, true)?;
         private_owned(&path.join("lease"), false)?;
         let lease = nofollow(&path.join("lease"), true)?;
-        if flock(&lease, FlockOperation::NonBlockingLockExclusive).is_err() {
+        if lock_file(&lease, true).is_err() {
             leased += 1;
         }
         namespaces += 1;
     }
     Ok((namespaces, leased))
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn recover_abandoned_in(base: &Path) -> io::Result<usize> {
     recover_in(&root_in(base)?)
 }
@@ -359,7 +425,7 @@ fn recover_one(directory: &Path) -> io::Result<bool> {
     let lease_path = directory.join("lease");
     private_owned(&lease_path, false)?;
     let lease = nofollow(&lease_path, true)?;
-    if flock(&lease, FlockOperation::NonBlockingLockExclusive).is_err() {
+    if lock_file(&lease, true).is_err() {
         return Ok(false);
     }
     let manifest_path = directory.join("ownership.json");
@@ -395,14 +461,18 @@ fn recover_one(directory: &Path) -> io::Result<bool> {
         private_owned(&entry.path(), false)?;
         present.push(entry.path());
     }
-    for path in present {
+    for path in present.into_iter().filter(|path| path != &lease_path) {
         fs::remove_file(path)?;
     }
+    // Unlink first so no new caller can acquire the lease before cleanup.
+    // Windows can defer deletion until this last open handle is closed.
+    fs::remove_file(lease_path)?;
+    drop(lease);
     fs::remove_dir(directory)?;
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     fn test_root() -> tempfile::TempDir {

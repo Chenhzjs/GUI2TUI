@@ -1,5 +1,5 @@
 use super::{ExternalModality, ModalityCandidate, ModalityMetadata, ModalityResolver};
-use crate::backend::AtspiBackend;
+use crate::backend::DesktopBackend;
 
 pub fn materialized_reference(
     artifact: &super::materialize::MaterializedArtifact,
@@ -17,7 +17,7 @@ pub fn materialized_reference(
 /// Explicit one-shot acquisition. It cannot turn a reference request into a
 /// download/capture, and cannot add pixel payloads to the semantic cache.
 pub async fn acquire_snapshot(
-    backend: &AtspiBackend,
+    backend: &DesktopBackend,
     candidate: &ModalityCandidate,
     resource: &super::ModalityResource,
     provider: std::sync::Arc<dyn super::acquisition::StaticVisualAcquisitionProvider>,
@@ -95,8 +95,8 @@ pub async fn acquire_snapshot(
 }
 
 /// On-demand only: keep expensive metadata probes out of ordinary bootstrap.
-pub async fn resolve_atspi(
-    backend: &AtspiBackend,
+pub async fn resolve_accessibility(
+    backend: &DesktopBackend,
     candidate: &ModalityCandidate,
 ) -> ExternalModality {
     let mut metadata = Vec::new();

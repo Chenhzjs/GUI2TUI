@@ -1,6 +1,7 @@
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::{
     fs, io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -19,7 +20,14 @@ pub struct Companion {
 
 fn executable_file(path: &Path) -> io::Result<()> {
     let metadata = fs::metadata(path)?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+    #[cfg(unix)]
+    let executable = metadata.permissions().mode() & 0o111 != 0;
+    #[cfg(windows)]
+    let executable = path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    if !metadata.is_file() || !executable {
         return Err(io::Error::other("component is not an executable file"));
     }
     Ok(())
@@ -32,15 +40,21 @@ pub fn companion(name: &str) -> io::Result<Companion> {
     let bin = current
         .parent()
         .ok_or_else(|| io::Error::other("Current executable has no parent"))?;
-    let installed = bin.join("../libexec/gui2tui").join(name);
-    if bin.file_name().is_some_and(|directory| directory == "bin") {
+    #[cfg(windows)]
+    let component: &Path = &Path::new(name).with_extension("exe");
+    #[cfg(not(windows))]
+    let component = Path::new(name);
+    let installed = bin.join("../libexec/gui2tui").join(component);
+    if bin.file_name().is_some_and(|directory| directory == "bin")
+        && (!cfg!(windows) || installed.is_file())
+    {
         executable_file(&installed)?;
         return Ok(Companion {
             path: installed,
             location: CompanionLocation::InstalledLibexec,
         });
     }
-    let sibling = bin.join(name);
+    let sibling = bin.join(component);
     if executable_file(&sibling).is_ok() {
         return Ok(Companion {
             path: sibling,
@@ -50,6 +64,7 @@ pub fn companion(name: &str) -> io::Result<Companion> {
     // Developer builds place binaries in target/{debug,release} and retain
     // the bounded shell helper in scripts. A packaged user-prefix install is
     // resolved above and never reaches this fallback.
+    #[cfg(not(windows))]
     if let Some(target_dir) = bin.parent()
         && let Some(project_dir) = target_dir.parent()
     {
@@ -79,7 +94,11 @@ pub fn user_install_manifest() -> io::Result<Option<PathBuf>> {
     let Some(bin) = current.parent() else {
         return Ok(None);
     };
-    let path = bin.join("../libexec/gui2tui/install-manifest-v1");
+    let Some(prefix) = bin.parent() else {
+        return Ok(None);
+    };
+    let path = prefix.join("libexec/gui2tui/install-manifest-v1");
+    #[cfg(unix)]
     match fs::symlink_metadata(&path) {
         Ok(metadata)
             if metadata.is_file()
@@ -92,6 +111,12 @@ pub fn user_install_manifest() -> io::Result<Option<PathBuf>> {
         Ok(_) => Err(io::Error::other(
             "User installation manifest is not a private current-user regular file",
         )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+    #[cfg(windows)]
+    match crate::runtime::windows_files::verify_private_file(&path) {
+        Ok(()) => Ok(Some(path)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -108,6 +133,7 @@ pub fn config_path_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> io::Resu
     Ok(base.join("gui2tui/config.toml"))
 }
 
+#[cfg(not(windows))]
 pub fn config_path() -> io::Result<PathBuf> {
     config_path_from(
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
@@ -115,6 +141,7 @@ pub fn config_path() -> io::Result<PathBuf> {
     )
 }
 
+#[cfg(unix)]
 pub fn verify_private_directory(path: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir()
@@ -130,6 +157,7 @@ pub fn verify_private_directory(path: &Path) -> io::Result<()> {
 
 /// XDG is preferred; a missing XDG runtime is normal in SSH sessions.
 /// An explicitly unsafe XDG path is rejected, not silently bypassed.
+#[cfg(unix)]
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let root = if let Some(base) = std::env::var_os("XDG_RUNTIME_DIR") {
         let base = PathBuf::from(base);
@@ -153,7 +181,63 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
     Ok(root)
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+fn local_app_data() -> io::Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr, slice};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath},
+    };
+
+    let mut buffer = ptr::null_mut();
+    // A null token asks for the current user's local application data.
+    let status =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, ptr::null_mut(), &mut buffer) };
+    if status < 0 || buffer.is_null() {
+        if !buffer.is_null() {
+            unsafe { CoTaskMemFree(buffer.cast()) };
+        }
+        return Err(io::Error::other(format!(
+            "Cannot locate the current user's LocalAppData (HRESULT {status:#010x})"
+        )));
+    }
+    // On success the Shell returns a NUL-terminated UTF-16 path owned by us.
+    let mut length = 0;
+    unsafe {
+        while *buffer.add(length) != 0 {
+            length += 1;
+        }
+    }
+    let path = PathBuf::from(OsString::from_wide(unsafe {
+        slice::from_raw_parts(buffer, length)
+    }));
+    unsafe { CoTaskMemFree(buffer.cast()) };
+    if !path.is_absolute() {
+        return Err(io::Error::other("LocalAppData must be an absolute path"));
+    }
+    Ok(path)
+}
+
+#[cfg(windows)]
+pub fn config_path() -> io::Result<PathBuf> {
+    Ok(local_app_data()?.join("gui2tui").join("config.toml"))
+}
+
+#[cfg(windows)]
+pub fn verify_private_directory(path: &Path) -> io::Result<()> {
+    crate::runtime::windows_files::verify_private_dir(path)
+}
+
+#[cfg(windows)]
+pub fn runtime_dir() -> io::Result<PathBuf> {
+    let application = local_app_data()?.join("gui2tui");
+    crate::runtime::windows_files::create_private_dir(&application)?;
+    let runtime = application.join("runtime");
+    crate::runtime::windows_files::create_private_dir(&runtime)?;
+    Ok(runtime)
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]

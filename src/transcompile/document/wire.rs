@@ -143,6 +143,7 @@ pub fn operation_label(doc: &TuiDocument, target: RuntimeNodeId) -> Value {
     let origin = match label.origin {
         OperationLabelOrigin::PublicName => "public_name",
         OperationLabelOrigin::PublicDescription => "public_description",
+        OperationLabelOrigin::InputOwner => "input_owner",
         OperationLabelOrigin::ContentContext => "content_context",
         OperationLabelOrigin::SemanticRegion => "semantic_region",
         OperationLabelOrigin::RoleFallback => "role_fallback",

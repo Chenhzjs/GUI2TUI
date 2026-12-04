@@ -125,12 +125,9 @@ impl InteractionScopes {
                 matches!(
                     scope.kind,
                     InteractionScopeKind::Window | InteractionScopeKind::Dialog
-                ) && cache.node(scope.root).is_some_and(|node| {
-                    surface_is_present(&node.states)
-                            && node.states.iter().any(|state| {
-                                matches!(state, SemanticState::Other(value) if value == "active")
-                            })
-                })
+                ) && cache
+                    .node(scope.root)
+                    .is_some_and(|node| surface_is_active(&node.states))
             })
             .map(|scope| scope.id)
             .collect();
@@ -148,9 +145,9 @@ impl InteractionScopes {
                             | InteractionScopeKind::ModalDialog
                             | InteractionScopeKind::Popup
                             | InteractionScopeKind::MenuPopup
-                    ) && cache
-                        .node(scope.root)
-                        .is_some_and(|root| surface_is_present(root.states.as_slice()))
+                    ) && cache.node(scope.root).is_some_and(|root| {
+                        surface_is_present(&root.states) || surface_is_active(&root.states)
+                    })
                 })
             })
             .filter(|scope| {
@@ -281,7 +278,7 @@ fn scope_kind(
     graph: &RelationalSemanticGraph<'_>,
 ) -> Option<InteractionScopeKind> {
     let present = surface_is_present(states);
-    let modal = present && has_state(states, "modal");
+    let modal = (present || surface_is_active(states)) && has_state(states, "modal");
     match role {
         SemanticRole::Application => Some(InteractionScopeKind::Application),
         SemanticRole::Dialog | SemanticRole::Window if modal => {
@@ -326,6 +323,13 @@ fn scope_kind(
 
 fn surface_is_present(states: &[SemanticState]) -> bool {
     has_state(states, "showing") || has_state(states, "visible")
+}
+
+fn surface_is_active(states: &[SemanticState]) -> bool {
+    has_state(states, "active")
+        && !["hidden", "minimized", "defunct"]
+            .into_iter()
+            .any(|state| has_state(states, state))
 }
 
 fn has_state(states: &[SemanticState], expected: &str) -> bool {
@@ -444,6 +448,29 @@ mod tests {
             truncations: vec![],
             debug: DebugInfo::default(),
         }
+    }
+
+    #[test]
+    fn active_window_owns_controls_without_a_visibility_flag() {
+        let mut app = node(0, SemanticRole::Application, "App");
+        let mut window = node(1, SemanticRole::Window, "Current");
+        window.states = vec![SemanticState::Other("active".into())];
+        window
+            .children
+            .push(node(2, SemanticRole::TextInput, "Composer"));
+        let mut hidden = node(3, SemanticRole::Window, "Hidden");
+        hidden.states = vec![
+            SemanticState::Other("active".into()),
+            SemanticState::Other("hidden".into()),
+        ];
+        app.children = vec![window, hidden];
+        let cache = SemanticCache::from_snapshot(app).unwrap();
+        let composer = cache
+            .runtime_id(&BackendLocator::new(":1.2", "/2"))
+            .unwrap();
+        let scopes = InteractionScopes::analyze(&cache, &RelationalSemanticGraph::new(&cache));
+        assert_eq!(scopes.scope_for_node(composer), Some(scopes.active()));
+        assert!(scopes.allows_node(composer));
     }
 
     #[test]

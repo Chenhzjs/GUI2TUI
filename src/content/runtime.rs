@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::{
-    backend::{AtspiBackend, BackendError, DocumentProbe},
+    backend::{BackendError, DesktopBackend, DocumentProbe},
     events::NormalizedEvent,
     semantic::{RuntimeNodeId, SemanticCache, TextInputKind},
 };
@@ -389,7 +389,7 @@ impl ContentRuntime {
 
     pub async fn enrich_document_metadata(
         &mut self,
-        backend: &AtspiBackend,
+        backend: &DesktopBackend,
         semantic: &SemanticCache,
         root: RuntimeNodeId,
     ) -> Result<DocumentProbe, BackendError> {
@@ -413,7 +413,7 @@ impl ContentRuntime {
 
     pub async fn materialize_viewport(
         &mut self,
-        backend: &AtspiBackend,
+        backend: &DesktopBackend,
         semantic: &SemanticCache,
         root: RuntimeNodeId,
         position: ContentBlockId,
@@ -568,7 +568,7 @@ impl ContentRuntime {
 
     pub async fn progressive_search_step(
         &mut self,
-        backend: &AtspiBackend,
+        backend: &DesktopBackend,
         semantic: &SemanticCache,
         session: &mut ContentSearchSession,
         budget: SearchBudget,

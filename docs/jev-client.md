@@ -38,13 +38,14 @@ jev-anything-tui --help
 
 ## 连接原 GUI
 
-在运行目标 GUI 的 Linux 主机或容器中构建桥接程序：
+在运行目标 GUI 的 Linux 主机、容器或 macOS 桌面中构建桥接程序。
 
 ```sh
 cargo build --release --locked --bin gui2tui --bin gui2tui-agent
 ```
 
-桥接程序须使用目标应用所在的桌面、D-Bus 和 Accessibility 会话。
+Linux 桥接程序须使用目标应用所在的桌面、D-Bus 和 AT-SPI 会话。macOS 通过
+系统辅助功能连接当前桌面，授权方法见 [macOS 安装](../README.md#macos-desktop-from-source)。
 在已配置的同一会话中运行，例如：
 
 ```sh
@@ -130,11 +131,9 @@ fresh校验；不自动重放、不复用旧ID、不改旧receipt。状态读取
 本入口要求同次源码构建的 `gui2tui` 和 `gui2tui-agent`。本轮没有改动既有 Docker
 构建 pin 或部署服务，旧二进制不包含这个入口。
 
-此入口需要提供 `jev-anything-console` 的兼容客户端版本。当前父仓库固定的
-Jev 提交尚不包含该 console 命令；本地开发 checkout 已有实现，但这次仅推送
-GUI2TUI，不会把 Jev 的未提交改动混入发布说明。只初始化当前固定子模块不足以
-启用 F7；普通 Human TUI、F3 和 Reader 不受影响。
-已安装兼容 console 客户端时，可以显式指定入口：
+在 Linux 和 macOS 上，按上文初始化子模块并安装客户端，即可获得
+`jev-anything-console`。F7 会针对 TUI 已选中的应用实例启动同一构建中的桥接程序。
+如果客户端未加入 `PATH`，可以显式指定入口。
 
 ```sh
 gui2tui --session desktop --app 'Observed app' \
