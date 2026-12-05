@@ -1134,30 +1134,44 @@ impl NativeInputDelivery {
                     .await
                     .map_err(readback_error)?;
             }
-            let verification = wait_for_text_readback(
-                &observed_backend,
-                &targets.readback_target.locator,
-                &desired,
-            )
-            .await
-            .map_err(readback_error)?;
+            #[cfg(windows)]
+            let observed = backend
+                .wait_for_windows_text_readback(&targets.readback_target.locator, &desired)
+                .await
+                .map_err(|error| match error {
+                    BackendError::TextUpdateNotVerified(_) => {
+                        ActuationError::TextEditNotVerified(target)
+                    }
+                    _ => readback_error(error),
+                })?;
+            #[cfg(not(windows))]
+            let observed = {
+                let verification = wait_for_text_readback(
+                    &observed_backend,
+                    &targets.readback_target.locator,
+                    &desired,
+                )
+                .await
+                .map_err(readback_error)?;
+                if !verification.verified {
+                    return Err(ActuationError::TextEditNotVerified(target));
+                }
+                verification.observed
+            };
             if previous != desired {
                 trace.attempts.push(TextEditAttempt {
                     strategy: TextEditStrategy::NativeAccessibilitySetValue,
                     delivery: TextEditDelivery::Accepted,
-                    observed_characters: Some(verification.observed.chars().count()),
-                    verified: verification.verified,
+                    observed_characters: Some(observed.chars().count()),
+                    verified: true,
                     detail: None,
                 });
-            }
-            if !verification.verified {
-                return Err(ActuationError::TextEditNotVerified(target));
             }
             authority()?;
             trace.verified = true;
             log_text_edit_trace(&trace);
             return Ok(TextEditResult {
-                observed_text: verification.observed,
+                observed_text: observed,
                 trace,
                 readback_evidence: None,
             });

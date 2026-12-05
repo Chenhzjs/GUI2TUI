@@ -20,6 +20,9 @@ use super::windows_uia::{WindowsUiaBackend as NativeBackend, WindowsUiaError as 
 #[cfg(any(target_os = "macos", windows))]
 use super::{BootstrapMetrics, BootstrapUsed};
 
+#[cfg(windows)]
+const WINDOWS_TEXT_READBACK_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The desktop transport used by the shared semantic TUI runtime.
 #[derive(Clone)]
 pub enum DesktopBackend {
@@ -305,22 +308,45 @@ impl DesktopBackend {
             Self::Native(..) => {
                 self.deliver_text(locator, Some(expected), candidate)
                     .await?;
-                let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
-                loop {
-                    let resulting = self.read_authoritative_text(locator).await?;
-                    if resulting == candidate {
-                        return Ok(ComplexTextMutation {
-                            requested: candidate.to_owned(),
-                            resulting,
-                        });
+                #[cfg(windows)]
+                let resulting = self
+                    .wait_for_windows_text_readback(locator, candidate)
+                    .await?;
+                #[cfg(target_os = "macos")]
+                let resulting = {
+                    let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+                    loop {
+                        let text = self.read_authoritative_text(locator).await?;
+                        if text == candidate {
+                            break text;
+                        }
+                        if tokio::time::Instant::now() >= deadline {
+                            return Err(BackendError::TextUpdateNotVerified(locator.encode()));
+                        }
+                        tokio::time::sleep(Duration::from_millis(25)).await;
                     }
-                    if tokio::time::Instant::now() >= deadline {
-                        return Err(BackendError::TextUpdateNotVerified(locator.encode()));
-                    }
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
+                };
+                Ok(ComplexTextMutation {
+                    requested: candidate.to_owned(),
+                    resulting,
+                })
             }
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn wait_for_windows_text_readback(
+        &self,
+        locator: &BackendLocator,
+        desired: &str,
+    ) -> Result<String, BackendError> {
+        wait_for_windows_text_readback_with_timeout(
+            locator,
+            desired,
+            WINDOWS_TEXT_READBACK_TIMEOUT,
+            || self.read_authoritative_text(locator),
+        )
+        .await
     }
 
     pub(crate) async fn do_action(
@@ -374,6 +400,30 @@ impl DesktopBackend {
     }
 }
 
+#[cfg(windows)]
+async fn wait_for_windows_text_readback_with_timeout<F>(
+    locator: &BackendLocator,
+    desired: &str,
+    timeout: Duration,
+    mut read: impl FnMut() -> F,
+) -> Result<String, BackendError>
+where
+    F: std::future::Future<Output = Result<String, BackendError>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    tokio::time::timeout_at(deadline, async {
+        loop {
+            let observed = read().await?;
+            if observed == desired && tokio::time::Instant::now() < deadline {
+                return Ok(observed);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .map_err(|_| BackendError::TextUpdateNotVerified(locator.encode()))?
+}
+
 #[cfg(any(target_os = "macos", windows))]
 async fn call_native<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, NativeError> + Send + 'static,
@@ -382,4 +432,70 @@ async fn call_native<T: Send + 'static>(
         .await
         .map_err(|_| BackendError::NativeAccessibility("Accessibility worker stopped".into()))?
         .map_err(|error| BackendError::NativeAccessibility(error.to_string()))
+}
+
+#[cfg(all(test, windows))]
+mod windows_text_readback_tests {
+    use super::*;
+    use std::future::{pending, ready};
+
+    #[tokio::test]
+    async fn windows_readback_waits_for_an_exact_value_past_the_old_deadline() {
+        let locator = BackendLocator::new(":1.2", "/test");
+        let started = tokio::time::Instant::now();
+        let mut reads = 0;
+        let observed = wait_for_windows_text_readback_with_timeout(
+            &locator,
+            "first\nsecond\n",
+            WINDOWS_TEXT_READBACK_TIMEOUT,
+            || {
+                reads += 1;
+                let text = if started.elapsed() < Duration::from_millis(850) {
+                    "first\nsecond"
+                } else {
+                    "first\nsecond\n"
+                };
+                ready(Ok(text.to_owned()))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(reads > 1);
+        assert_eq!(observed, "first\nsecond\n");
+    }
+
+    #[tokio::test]
+    async fn windows_readback_rejects_a_persistent_mismatch() {
+        let locator = BackendLocator::new(":1.2", "/test");
+        let result = wait_for_windows_text_readback_with_timeout(
+            &locator,
+            "requested ",
+            Duration::from_millis(40),
+            || ready(Ok("requested".to_owned())),
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(BackendError::TextUpdateNotVerified(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn windows_readback_deadline_bounds_an_in_flight_read() {
+        let locator = BackendLocator::new(":1.2", "/test");
+        let result = wait_for_windows_text_readback_with_timeout(
+            &locator,
+            "requested",
+            Duration::from_millis(40),
+            pending,
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(BackendError::TextUpdateNotVerified(_))
+        ));
+    }
 }
