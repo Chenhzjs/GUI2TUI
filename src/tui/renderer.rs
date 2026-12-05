@@ -47,8 +47,20 @@ pub struct RenderContext<'a> {
 pub struct InlineContentRender {
     pub title: String,
     pub lines: Vec<String>,
-    pub total_lines: usize,
+    pub scroll_offset: u16,
     pub partial: bool,
+}
+
+pub struct InlineViewport {
+    pub offset: u16,
+    pub content_height: u16,
+    pub height: u16,
+}
+
+#[derive(Default)]
+pub struct RenderOutput {
+    pub hit_regions: Vec<HitRegion>,
+    pub inline_viewport: Option<InlineViewport>,
 }
 
 pub struct PaletteRender<'a> {
@@ -150,14 +162,14 @@ pub struct ContentRender {
 }
 
 pub fn render(frame: &mut Frame<'_>, context: RenderContext<'_>) -> Vec<HitRegion> {
-    render_in_area(frame, frame.area(), context)
+    render_in_area(frame, frame.area(), context).hit_regions
 }
 
 pub fn render_in_area(
     frame: &mut Frame<'_>,
     area: Rect,
     mut context: RenderContext<'_>,
-) -> Vec<HitRegion> {
+) -> RenderOutput {
     let panel_has_key_guide = context.palette.is_some() || context.edit_session.is_some();
     let navigator = context
         .spatial
@@ -255,7 +267,7 @@ pub fn render_in_area(
         ])),
         Rect::new(area.x, area.y, area.width, u16::from(area.height > 0)),
     );
-    let mut hit_regions = Vec::new();
+    let mut output = RenderOutput::default();
     // The local editor owns one input surface. Background controls continue
     // to show the authoritative GUI value, not a second copy of the buffer.
     let edit_session = context.edit_session.take();
@@ -267,10 +279,10 @@ pub fn render_in_area(
                 &context,
                 plan,
                 navigator.as_ref(),
-                &mut hit_regions,
+                &mut output,
             );
         } else {
-            render_elements(frame, content_area, &context, &mut hit_regions);
+            render_elements(frame, content_area, &context, &mut output.hit_regions);
         }
     } else {
         frame.render_widget(
@@ -281,7 +293,7 @@ pub fn render_in_area(
     context.edit_session = edit_session;
     if let Some(palette) = context.palette {
         // The background remains visible, but is not an interactive surface.
-        hit_regions.clear();
+        output.hit_regions.clear();
         frame.buffer_mut().set_style(content_area, secondary());
         render_palette(frame, content_area, palette);
     }
@@ -294,7 +306,7 @@ pub fn render_in_area(
     // A public text target need not have a visible scene element. The input
     // surface belongs to the edit session, not to the region projection.
     if let Some(session) = context.edit_session {
-        hit_regions.clear();
+        output.hit_regions.clear();
         let area = Rect::new(
             content_area.x,
             content_area.y,
@@ -359,7 +371,7 @@ pub fn render_in_area(
         hints.to_owned()
     };
     frame.render_widget(Paragraph::new(footer).style(secondary()), footer_area);
-    hit_regions
+    output
 }
 
 fn element_supports_external_edit(scene: &TuiScene, element: &SceneElement) -> bool {
@@ -533,7 +545,7 @@ fn render_spatial(
     context: &RenderContext<'_>,
     plan: &TuiLayoutPlan,
     navigator: Option<&RegionNavigator>,
-    hit_regions: &mut Vec<HitRegion>,
+    output: &mut RenderOutput,
 ) {
     // Runtime accessibility events can change composition between frames.
     // Clear the old terminal realization so borders from a larger prior pane
@@ -554,7 +566,7 @@ fn render_spatial(
     let root = simplify_empty_direct_surfaces(plan, &responsive.root, context.active_region)
         .unwrap_or_else(|| responsive.root.clone());
     let main = bounded_non_expanding_composition_area(plan, &root, main);
-    render_spatial_node(frame, main, context, plan, &root, hit_regions);
+    render_spatial_node(frame, main, context, plan, &root, output);
 }
 
 fn simplify_empty_direct_surfaces(
@@ -861,7 +873,7 @@ fn render_spatial_node(
     context: &RenderContext<'_>,
     plan: &TuiLayoutPlan,
     node: &LayoutNode,
-    hit_regions: &mut Vec<HitRegion>,
+    output: &mut RenderOutput,
 ) {
     if area.width < 4 || area.height == 0 {
         return;
@@ -876,7 +888,7 @@ fn render_spatial_node(
             {
                 return;
             }
-            render_spatial_leaf(frame, area, context, region, hit_regions);
+            render_spatial_leaf(frame, area, context, region, output);
         }
         LayoutNode::Stack(children) => {
             let children: Vec<_> = children
@@ -895,8 +907,8 @@ fn render_spatial_node(
                 if let Some((dominant, rest)) = dominant_stack_child(plan, &children) {
                     let areas =
                         Layout::vertical([Constraint::Min(8), Constraint::Length(5)]).split(area);
-                    render_spatial_node(frame, areas[0], context, plan, dominant, hit_regions);
-                    render_support_bar(frame, areas[1], context, plan, &rest, hit_regions);
+                    render_spatial_node(frame, areas[0], context, plan, dominant, output);
+                    render_support_bar(frame, areas[1], context, plan, &rest, &mut output.hit_regions);
                     return;
                 }
             }
@@ -912,7 +924,7 @@ fn render_spatial_node(
                     context,
                     plan,
                     children[child],
-                    hit_regions,
+                    output,
                 );
             }
         }
@@ -938,7 +950,7 @@ fn render_spatial_node(
                     context,
                     plan,
                     children[index],
-                    hit_regions,
+                    output,
                 );
             }
         }
@@ -961,14 +973,14 @@ fn render_spatial_node(
                     context,
                     plan,
                     children[index],
-                    hit_regions,
+                    output,
                 );
             }
         }
         LayoutNode::Overlay { base, overlays } => {
-            render_spatial_node(frame, area, context, plan, base, hit_regions);
+            render_spatial_node(frame, area, context, plan, base, output);
             for overlay in overlays {
-                render_spatial_node(frame, area, context, plan, overlay, hit_regions);
+                render_spatial_node(frame, area, context, plan, overlay, output);
             }
         }
     }
@@ -1197,8 +1209,9 @@ fn render_spatial_leaf(
     area: Rect,
     context: &RenderContext<'_>,
     region: &SpatialRegion,
-    hit_regions: &mut Vec<HitRegion>,
+    output: &mut RenderOutput,
 ) {
+    let hit_regions = &mut output.hit_regions;
     if context_summary(region) {
         // Each region retains its own row, identity and focus position. Only
         // its frame is compressed; same-named contexts are not merged.
@@ -1333,12 +1346,18 @@ fn render_spatial_leaf(
                 ])),
                 areas[0],
             );
-            frame.render_widget(
-                Paragraph::new(lines.join("\n"))
-                    .wrap(Wrap { trim: true })
-                    .scroll((context.scroll_offset, 0)),
-                areas[1],
-            );
+            let body = areas[1];
+            let paragraph = Paragraph::new(lines.join("\n")).wrap(Wrap { trim: true });
+            let content_height = u16::try_from(paragraph.line_count(body.width)).unwrap_or(u16::MAX);
+            let offset = inline.scroll_offset.min(content_height.saturating_sub(body.height));
+            if !body.is_empty() {
+                output.inline_viewport = Some(InlineViewport {
+                    offset,
+                    content_height,
+                    height: body.height,
+                });
+            }
+            frame.render_widget(paragraph.scroll((offset, 0)), body);
             return;
         }
         if region.presentation.kind == RegionPresentationKind::InlineContent
@@ -2534,8 +2553,7 @@ mod tests {
         assert!(element_lines(&opaque, false)[1].contains("fidelity-required"));
     }
 
-    #[test]
-    fn spatial_inline_content_is_clipped_and_scrolled_by_the_actual_pane() {
+    fn inline_document_fixture() -> (TuiScene, TuiLayoutPlan, InlineContentRender) {
         let root = SemanticNode {
             runtime_id: RuntimeNodeId::new(1),
             backend_locator: BackendLocator::new(":1.2", "/root"),
@@ -2589,19 +2607,28 @@ mod tests {
         let inline = InlineContentRender {
             title: "Long document title ".repeat(20),
             lines,
-            total_lines: 20,
+            scroll_offset: 0,
             partial: true,
         };
+        (scene, plan, inline)
+    }
+
+    fn draw_inline_document(
+        scene: &TuiScene,
+        plan: &TuiLayoutPlan,
+        inline: InlineContentRender,
+        scene_scroll: u16,
+    ) -> String {
         let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
         terminal
             .draw(|frame| {
                 render(
                     frame,
                     RenderContext {
-                        scene: &scene,
+                        scene,
                         interaction_scope: None,
                         focused: None,
-                        scroll_offset: 3,
+                        scroll_offset: scene_scroll,
                         status: "ready",
                         application_available: true,
                         external_text_handler_available: false,
@@ -2609,25 +2636,46 @@ mod tests {
                         palette: None,
                         choice: None,
                         content: None,
-                        spatial: Some(&plan),
+                        spatial: Some(plan),
                         active_region: Some(SpatialRegionId(0)),
                         inline_content: Some(inline.clone()),
                     },
                 );
             })
             .unwrap();
-        let rendered = terminal
+        terminal
             .backend()
             .buffer()
             .content()
             .iter()
             .map(|cell| cell.symbol())
-            .collect::<String>();
+            .collect::<String>()
+    }
+
+    #[test]
+    fn spatial_inline_content_is_clipped_and_scrolled_by_the_actual_pane() {
+        let (scene, plan, mut inline) = inline_document_fixture();
+        inline.scroll_offset = 3;
+        let rendered = draw_inline_document(&scene, &plan, inline, 0);
         assert!(rendered.contains("line 3"));
         assert!(!rendered.contains("Regions —"));
         assert!(!rendered.contains("line 0"));
         assert!(!rendered.contains("line 19"));
         assert!(rendered.contains("preview (partial)"));
+    }
+
+    #[test]
+    fn spatial_preview_ignores_flat_focus_scroll_and_clamps_its_own_scroll() {
+        let (scene, plan, mut inline) = inline_document_fixture();
+        let initial = draw_inline_document(&scene, &plan, inline.clone(), 0);
+        let after_focus_scroll = draw_inline_document(&scene, &plan, inline.clone(), u16::MAX);
+        assert!(initial.contains("line 0"));
+        assert_eq!(initial, after_focus_scroll);
+
+        inline.scroll_offset = u16::MAX;
+        let at_end = draw_inline_document(&scene, &plan, inline, 0);
+        assert!(at_end.contains("line 19"));
+        assert!(!at_end.contains("line 0"));
     }
 
     #[test]
@@ -2867,7 +2915,7 @@ mod tests {
             composition: CompositionKind::ContentDominant,
         };
         let mut terminal = Terminal::new(TestBackend::new(60, 8)).unwrap();
-        let mut hits = vec![];
+        let mut output = RenderOutput::default();
         terminal
             .draw(|frame| {
                 render_spatial_node(
@@ -2891,7 +2939,7 @@ mod tests {
                     },
                     &plan,
                     &plan.root,
-                    &mut hits,
+                    &mut output,
                 );
             })
             .unwrap();
@@ -2903,6 +2951,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(text.contains("Table"));
+        let mut hits = output.hit_regions;
         assert!(
             hits.iter()
                 .any(|hit| hit.scene_id == SceneElementId::new(9))
@@ -3090,7 +3139,7 @@ mod tests {
         second.binding.as_mut().unwrap().backend_locator = BackendLocator::new(":1.2", "/second");
         let scene = TuiScene::new("App".into(), &root, vec![first, second]);
         let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
-        let mut hits = vec![];
+        let mut output = RenderOutput::default();
         terminal
             .draw(|frame| {
                 render_spatial_node(
@@ -3114,10 +3163,11 @@ mod tests {
                     },
                     &plan,
                     &plan.root,
-                    &mut hits,
+                    &mut output,
                 )
             })
             .unwrap();
+        let hits = output.hit_regions;
         assert_eq!(hits.len(), 2);
         assert_ne!(hits[0].scene_id, hits[1].scene_id);
         assert_ne!(hits[0].rect.y, hits[1].rect.y);

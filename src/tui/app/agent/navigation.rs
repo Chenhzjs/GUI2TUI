@@ -491,6 +491,7 @@ impl TuiApplication {
     fn tui_navigation_state(&self) -> Value {
         json!({"changes":{"open":self.changes.visible,"scroll":self.changes.scroll,"query":self.changes.relation_query},"focus":self.focus.current().map(SceneElementId::get),
             "region":format!("{:?}",self.active_region),"scroll":self.viewport.offset,
+            "inline_scroll":self.inline_scroll_offset(),
             "reader":self.content_view.as_ref().map(|v|json!({"root":v.root.get(),"position":v.position.get(),
                 "mode":format!("{:?}",v.mode),"line_offset":v.reader_scroll,"query":v.query,
                 "outline_selected":v.outline_selected,"result_selected":v.result_selected})),

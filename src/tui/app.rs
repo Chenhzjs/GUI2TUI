@@ -60,7 +60,7 @@ use super::{
     palette::{CommandPalette, PaletteOutcome},
     region_navigation::RegionNavigator,
     renderer::{
-        ChoiceRender, ContentRender, InlineContentRender, PaletteRender, RenderContext,
+        ChoiceRender, ContentRender, InlineContentRender, InlineViewport, PaletteRender, RenderContext,
         render_in_area,
     },
     transition::{
@@ -114,6 +114,8 @@ pub struct TuiApplication {
     scope_focus_history: HashMap<InteractionScopeId, FocusAnchor>,
     focus: FocusModel,
     viewport: Viewport,
+    inline_scroll: Viewport,
+    inline_viewport: Option<InlineViewport>,
     viewport_height: u16,
     viewport_width: u16,
     hit_map: HitMap,
@@ -237,15 +239,19 @@ impl TuiApplication {
                 && self.choice_overlay.is_none()
                 && self.content_view.is_none())
     }
+    fn inline_scroll_offset(&self) -> u16 {
+        self.inline_scroll.offset
+    }
+
     fn desired_inline_materialization_extent(&self) -> usize {
-        inline_materialization_budget(self.viewport_height, self.viewport.offset).visible_blocks
+        inline_materialization_budget(self.viewport_height, self.inline_scroll_offset()).visible_blocks
     }
 
     async fn refresh_inline_materialization(&mut self) {
         if !self.spatial_layout {
             return;
         }
-        let budget = inline_materialization_budget(self.viewport_height, self.viewport.offset);
+        let budget = inline_materialization_budget(self.viewport_height, self.inline_scroll_offset());
         if budget.visible_blocks <= self.inline_materialized_extent {
             return;
         }
@@ -1172,6 +1178,8 @@ impl TuiApplication {
             scope_focus_history: HashMap::new(),
             focus,
             viewport: Viewport::default(),
+            inline_scroll: Viewport::default(),
+            inline_viewport: None,
             viewport_height: initial_terminal_size.1.saturating_sub(3).max(1),
             viewport_width: initial_terminal_size.0.saturating_sub(2).max(1),
             hit_map: HitMap::default(),
@@ -1268,6 +1276,7 @@ impl TuiApplication {
     fn activate_region(&mut self, region_id: SpatialRegionId) {
         self.active_region = Some(region_id);
         self.viewport.offset = 0;
+        self.inline_scroll.offset = 0;
         let _ = self.focus_within_active_region(false);
         if let Some(region) = self.layout_analysis.as_ref().and_then(|layout| {
             layout
@@ -1337,7 +1346,7 @@ impl TuiApplication {
                     "[fidelity-required content]".into(),
                     "[View / Materialize]".into(),
                 ],
-                total_lines: 2,
+                scroll_offset: self.inline_scroll_offset(),
                 partial: false,
             });
         }
@@ -1363,9 +1372,8 @@ impl TuiApplication {
             const SURFACE_CONTENT_PREVIEW_LINES: usize = 96;
             let row_budget = usize::from(self.viewport_height)
                 .saturating_mul(3)
-                .saturating_add(usize::from(self.viewport.offset))
+                .saturating_add(usize::from(self.inline_scroll_offset()))
                 .clamp(24, SURFACE_CONTENT_PREVIEW_LINES);
-            let mut total_lines = 1_usize;
             for id in preview_order {
                 if lines.len() >= row_budget {
                     break;
@@ -1414,11 +1422,7 @@ impl TuiApplication {
                     _ => "",
                 };
                 let mut first = true;
-                for logical_line in text.lines() {
-                    total_lines = total_lines.saturating_add(1);
-                    if lines.len() >= row_budget {
-                        continue;
-                    }
+                for logical_line in text.lines().take(row_budget - lines.len()) {
                     lines.push(if first {
                         format!("{prefix}{logical_line}")
                     } else {
@@ -1438,7 +1442,7 @@ impl TuiApplication {
                     .clone()
                     .unwrap_or_else(|| "Document".into()),
                 lines,
-                total_lines: total_lines.max(model.blocks.len()),
+                scroll_offset: self.inline_scroll_offset(),
                 partial: model.completeness != ContentCompleteness::Complete,
             });
         }
@@ -1822,7 +1826,7 @@ impl TuiApplication {
             .as_ref()
             .and_then(|layout| self.inline_content(layout));
         let status = format!("{} | F8 Changes ({})", self.status, self.changes.count());
-        let regions = render_in_area(
+        let rendered = render_in_area(
             frame,
             workspace,
             RenderContext {
@@ -1842,6 +1846,11 @@ impl TuiApplication {
                 inline_content,
             },
         );
+        if let Some(inline) = &rendered.inline_viewport {
+            self.inline_scroll.offset = inline.offset;
+        }
+        self.inline_viewport = rendered.inline_viewport;
+        let regions = rendered.hit_regions;
         if context_height > 0 {
             let mut seen = std::collections::BTreeSet::new();
             let rows: Vec<_> = regions
@@ -1960,26 +1969,8 @@ impl TuiApplication {
                 self.full_reload(Some("Forced full semantic snapshot".to_owned()))
                     .await;
             }
-            UiIntent::ScrollLines(delta) => {
-                let content_height = self
-                    .layout_analysis
-                    .as_ref()
-                    .and_then(|layout| self.inline_content(layout))
-                    .map(|content| content.total_lines.min(usize::from(u16::MAX)) as u16)
-                    .unwrap_or_else(|| self.scene.content_height(self.viewport_width));
-                self.viewport
-                    .scroll_lines(delta, content_height, self.viewport_height);
-            }
-            UiIntent::ScrollPages(pages) => {
-                let content_height = self
-                    .layout_analysis
-                    .as_ref()
-                    .and_then(|layout| self.inline_content(layout))
-                    .map(|content| content.total_lines.min(usize::from(u16::MAX)) as u16)
-                    .unwrap_or_else(|| self.scene.content_height(self.viewport_width));
-                self.viewport
-                    .scroll_pages(pages, content_height, self.viewport_height);
-            }
+            UiIntent::ScrollLines(delta) => self.scroll_scene(delta, false),
+            UiIntent::ScrollPages(pages) => self.scroll_scene(pages, true),
         }
         false
     }
@@ -2667,13 +2658,7 @@ impl TuiApplication {
             return;
         }
         match intent {
-            MouseIntent::Scroll(delta) => {
-                self.viewport.scroll_lines(
-                    delta,
-                    self.scene.content_height(self.viewport_width),
-                    self.viewport_height,
-                );
-            }
+            MouseIntent::Scroll(delta) => self.scroll_scene(delta, false),
             MouseIntent::Click { x, y } => {
                 let Some(region) = self.hit_map.hit(x, y) else {
                     return;
@@ -6618,6 +6603,23 @@ impl TuiApplication {
         if let Some((top, height)) = self.scene.row_span(id, self.viewport_width) {
             self.viewport
                 .ensure_visible(top, height, self.viewport_height);
+        }
+    }
+
+    fn scroll_scene(&mut self, delta: i16, pages: bool) {
+        let (viewport, content_height, height) = if let Some(inline) = &self.inline_viewport {
+            (&mut self.inline_scroll, inline.content_height, inline.height)
+        } else {
+            (
+                &mut self.viewport,
+                self.scene.content_height(self.viewport_width),
+                self.viewport_height,
+            )
+        };
+        if pages {
+            viewport.scroll_pages(delta, content_height, height);
+        } else {
+            viewport.scroll_lines(delta, content_height, height);
         }
     }
 
