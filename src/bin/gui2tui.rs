@@ -140,6 +140,10 @@ struct Cli {
     #[arg(long, global = true)]
     no_mouse: bool,
 
+    /// Keep the terminal open when Escape is pressed outside a panel or editor.
+    #[arg(long)]
+    keep_open_on_escape: bool,
+
     /// Optional workflow-center executable opened by F7; no shell command parsing.
     #[cfg(feature = "agent")]
     #[arg(long, global = true, default_value = "jev-anything-console")]
@@ -1068,7 +1072,9 @@ async fn run(
                             if quit { break; }
                             continue;
                         }
-                        if app.handle_key_event(key).await {
+                        if app.handle_key_event(key).await
+                            && !(cli.keep_open_on_escape && key.code == crossterm::event::KeyCode::Esc)
+                        {
                             tracing::debug!(target: "gui2tui::product", "terminal key requested exit");
                             break;
                         }
