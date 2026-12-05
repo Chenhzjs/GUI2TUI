@@ -27,9 +27,10 @@ struct Cli {
     /// Explicit environment/version namespace; change it when requalifying history.
     #[arg(long, requires = "relation_store")]
     relation_context: Option<String>,
+    /// Select a uniquely matching public application or window name.
     #[arg(long, group = "application_selection")]
     app: Option<String>,
-    /// Exact AT-SPI application identity; never rebind by application name.
+    /// Exact Windows UIA or AT-SPI application identity. Never rebind by name.
     #[arg(long, group = "application_selection", value_parser = parse_application_id)]
     application_id: Option<BackendLocator>,
     /// Exact macOS process incarnation in decimal PID:START format.
@@ -45,6 +46,7 @@ struct Cli {
     /// Optional shared research organization; does not change facts or authority.
     #[arg(long, value_enum, default_value = "off")]
     decision_annotations: gui2tui::transcompile::document::annotations::AnnotationMode,
+    /// Select the current desktop or a Linux-only managed session.
     #[arg(long, value_enum)]
     session: Option<SessionChoice>,
     #[arg(long, default_value_t = 10000)]
@@ -232,7 +234,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 async fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let timeout = Duration::from_millis(cli.timeout_ms);
-    let backend = if cfg!(target_os = "macos") && cli.application_id.is_none() {
+    let backend = if cfg!(windows) || (cfg!(target_os = "macos") && cli.application_id.is_none()) {
         DesktopBackend::connect(timeout).await?
     } else {
         AtspiBackend::connect(timeout)
