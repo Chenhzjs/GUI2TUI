@@ -144,6 +144,10 @@ struct Cli {
     #[arg(long)]
     keep_open_on_escape: bool,
 
+    /// Keep the terminal bound to the chosen application and its controls.
+    #[arg(long, requires = "app")]
+    lock_application: bool,
+
     /// Optional workflow-center executable opened by F7; no shell command parsing.
     #[cfg(feature = "agent")]
     #[arg(long, global = true, default_value = "jev-anything-console")]
@@ -797,6 +801,7 @@ async fn run(
         max_nodes: cli.max_nodes,
     };
     let initial_size = (initial_terminal.width, initial_terminal.height);
+    let external_editor = !cli.lock_application && config.interaction.complex_text.is_some();
     let mut app = match initial_application {
         InitialApplication::Named(name) => {
             let backend = DesktopBackend::connect(timeout).await?;
@@ -810,7 +815,7 @@ async fn run(
                 cli.presentation,
                 matches!(cli.layout, LayoutMode::Spatial),
                 initial_size,
-                config.interaction.complex_text.is_some(),
+                external_editor,
             )
             .await?
         }
@@ -825,7 +830,7 @@ async fn run(
                 cli.presentation,
                 matches!(cli.layout, LayoutMode::Spatial),
                 initial_size,
-                config.interaction.complex_text.is_some(),
+                external_editor,
             )
             .await?
         }
@@ -836,7 +841,10 @@ async fn run(
         app.configure_relation_store(path, cli.relation_context.as_deref().unwrap())
             .map_err(io::Error::other)?;
     }
-    app.configure_modality_client(cli.modality_socket.or(config.resources.socket.clone()));
+    app.set_application_locked(cli.lock_application);
+    if !cli.lock_application {
+        app.configure_modality_client(cli.modality_socket.or(config.resources.socket.clone()));
+    }
     app.configure_modality_remote(cli.modality_remote || config.resources.remote);
 
     // Keep one Crossterm reader during normal attached operation. The complex
@@ -943,6 +951,10 @@ async fn run(
                         if key.code == crossterm::event::KeyCode::F(7)
                             && key.kind != crossterm::event::KeyEventKind::Release
                             && app.accepts_application_selector_shortcut() {
+                            if cli.lock_application {
+                                app.set_shell_status("Workflow center is unavailable while locked to this application.");
+                                continue;
+                            }
                             let Some(application) = app.workflow_application_locator() else {
                                 app.set_shell_status("Workflow center unavailable while application work is pending");
                                 continue;
@@ -1005,6 +1017,10 @@ async fn run(
                                     && app.transport_available()
                                     && key.code == crossterm::event::KeyCode::F(5)));
                         if selector_requested {
+                            if cli.lock_application {
+                                app.set_shell_status("This terminal is locked to the selected application.");
+                                continue;
+                            }
                             tracing::debug!(
                                 target: "gui2tui::product",
                                 current_available = app.is_available(),
@@ -1106,6 +1122,11 @@ async fn run(
             }
         }
         if app.take_external_text_request() {
+            if cli.lock_application {
+                app.set_shell_status("External editing is unavailable while locked to this application.");
+                redraw = true;
+                continue;
+            }
             let Some(handler) = config.interaction.complex_text.clone() else {
                 app.set_shell_status("Edit handler not configured; target remains read-only");
                 redraw = true;

@@ -121,6 +121,7 @@ pub struct TuiApplication {
     hit_map: HitMap,
     status: String,
     changes: super::changes::Changes,
+    application_locked: bool,
     application_available: bool,
     backend_available: bool,
     external_text_handler_available: bool,
@@ -238,6 +239,10 @@ impl TuiApplication {
                 && self.command_palette.is_none()
                 && self.choice_overlay.is_none()
                 && self.content_view.is_none())
+    }
+
+    pub fn set_application_locked(&mut self, locked: bool) {
+        self.application_locked = locked;
     }
     fn inline_scroll_offset(&self) -> u16 {
         self.inline_scroll.offset
@@ -419,7 +424,11 @@ impl TuiApplication {
         self.materialized_artifacts.clear();
         self.hit_map = HitMap::default();
         let event_producer_graceful = self.event_subscription.shutdown().await;
-        self.status = "Application is no longer available. Tasks discarded. F5: search again; b: applications; d: diagnostics; q: quit.".into();
+        self.status = if self.application_locked {
+            "The selected application is no longer available. Reopen the terminal to reconnect."
+        } else {
+            "Application is no longer available. Tasks discarded. F5: search again; b: applications; d: diagnostics; q: quit."
+        }.into();
         tracing::debug!(
             target: "gui2tui::product",
             event_producer_graceful,
@@ -1189,6 +1198,7 @@ impl TuiApplication {
             ),
             application_available: true,
             backend_available: true,
+            application_locked: false,
             external_text_handler_available,
             edit_session: None,
             refresh_cancel: crate::modality::CancellationToken::default(),
@@ -1621,7 +1631,11 @@ impl TuiApplication {
         }
         if !self.application_available || !self.backend_available {
             use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
-            let message = if !self.backend_available {
+            let message = if self.application_locked && self.backend_available {
+                self.status.as_str()
+            } else if self.application_locked {
+                "Desktop accessibility service unavailable.\nF5: retry connection\nd: diagnostics\nq: quit"
+            } else if !self.backend_available {
                 "Desktop accessibility service unavailable.\nCached controls are read-only.\n\nF5: retry\nb: applications\nd: diagnostics\nq: quit"
             } else {
                 self.status.as_str()
@@ -1630,7 +1644,11 @@ impl TuiApplication {
                 Paragraph::new(message).wrap(Wrap { trim: true }).block(
                     Block::default()
                         .borders(Borders::ALL)
-                        .title("Application unavailable — F5 retry | b Apps | d Diagnose"),
+                        .title(if self.application_locked {
+                            "Selected application unavailable"
+                        } else {
+                            "Application unavailable — F5 retry | b Apps | d Diagnose"
+                        }),
                 ),
                 frame.area(),
             );
@@ -6247,7 +6265,10 @@ impl TuiApplication {
             self.application_available = false;
             self.event_stream_available = false;
             self.runtime.record_backend_reconnect();
-            self.status = if applications.is_empty() {
+            self.status = if self.application_locked {
+                "Accessibility connection restored. Reopen the terminal to reconnect to the selected application."
+                    .into()
+            } else if applications.is_empty() {
                 "Accessibility connection restored; no current applications are available. Press b or F5 to choose after one appears."
                     .into()
             } else {
