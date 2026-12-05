@@ -7990,6 +7990,13 @@ fn build_document_view(
     };
     let mut promoted_choice_options = std::collections::HashSet::new();
     for choice in choices.choices() {
+        let Some(owner) = cache.node(choice.owner) else {
+            continue;
+        };
+        // A list can organize independent actions without selecting a member.
+        if owner.role == SemanticRole::List && !choice.is_interactive() {
+            continue;
+        }
         let option_ids: std::collections::HashSet<_> = choice
             .options
             .options()
@@ -8007,9 +8014,6 @@ fn build_document_view(
                             && option_ids.iter().all(|id| element.sources.contains(id)))))
         });
         let Some(index) = candidate else { continue };
-        let Some(owner) = cache.node(choice.owner) else {
-            continue;
-        };
         // An editable ComboBox is a text-entry surface (for example a
         // browser location/search bar), not a choice-only selector. Keep its
         // Field binding so generic EditText remains available even when the
@@ -8540,6 +8544,90 @@ mod tests {
             default_surface_task_rank(RegionPresentationKind::Form)
                 > default_surface_task_rank(RegionPresentationKind::CommandBar)
         );
+    }
+
+    #[test]
+    fn navigation_lists_keep_exact_activatable_descendants() {
+        let locator = |id| BackendLocator::new(":1.2", format!("/node/{id}"));
+        let make = |id, role, name: Option<&str>| SemanticNode {
+            runtime_id: RuntimeNodeId::new(id),
+            backend_locator: locator(id),
+            index_in_parent: None,
+            role,
+            name: name.map(str::to_owned),
+            description: None,
+            value: None,
+            text_input_kind: None,
+            states: vec![
+                SemanticState::Enabled,
+                SemanticState::Other("showing".into()),
+            ],
+            actions: Vec::new(),
+            capabilities: Vec::new(),
+            children: Vec::new(),
+            truncations: Vec::new(),
+            debug: Default::default(),
+        };
+        let action = |name: &str| SemanticAction {
+            index: 0,
+            name: name.to_owned(),
+            description: None,
+            keybinding: None,
+        };
+        let mut disclosure = make(6, SemanticRole::Button, Some("Open workspace"));
+        disclosure.states.push(SemanticState::Collapsed);
+        disclosure.states.push(SemanticState::Other("expandable".into()));
+        disclosure.actions.push(action("expand"));
+        let mut row = make(5, SemanticRole::Container, Some("Open workspace"));
+        row.actions.push(action("press"));
+        row.children.push(disclosure);
+        let mut hidden = make(7, SemanticRole::Container, Some("Open workspace"));
+        hidden.states = vec![SemanticState::Other("hidden".into())];
+        hidden.actions.push(action("press"));
+        let mut wrapper = make(4, SemanticRole::Container, None);
+        wrapper.children.extend([row, hidden]);
+        let mut item = make(3, SemanticRole::ListItem, Some("Open workspace"));
+        item.children.push(wrapper);
+        let mut navigation = make(2, SemanticRole::List, Some("Workspaces"));
+        navigation.children.push(item);
+        let mut choice = make(8, SemanticRole::List, Some("Mode"));
+        let mut option = make(9, SemanticRole::ListItem, Some("Compact"));
+        option.actions.push(action("select"));
+        choice.children.push(option);
+        let mut root = make(1, SemanticRole::Window, Some("Example"));
+        root.children.extend([navigation, choice]);
+        let cache = SemanticCache::from_snapshot(root).unwrap();
+        let content = crate::content::ContentCatalog::analyze(&cache);
+        let (scene, _, _, _) =
+            build_contextual_view(&cache, PresentationMode::Transcompiled, &content).unwrap();
+
+        let row = scene
+            .element(scene.scene_id_for_locator(&locator(5)).unwrap())
+            .unwrap();
+        assert!(matches!(row.kind, SceneElementKind::Button { .. }));
+        assert_eq!(intent_for_element(row), UiIntent::Activate);
+        let row_id = row.binding.as_ref().unwrap().runtime_id;
+        let operation = SemanticOperation::from_intent(row_id, UiIntent::Activate).unwrap();
+        assert!(matches!(
+            resolve_backend_operation(&scene, operation).unwrap(),
+            BackendOperation::InvokeAction { locator: target, action }
+                if target == locator(5) && action.name == "press"
+        ));
+        let disclosure = scene
+            .element(scene.scene_id_for_locator(&locator(6)).unwrap())
+            .unwrap();
+        assert_eq!(intent_for_element(disclosure), UiIntent::Expand);
+        assert_eq!(scene.scene_id_for_locator(&locator(2)), None);
+        assert_eq!(scene.scene_id_for_locator(&locator(3)), None);
+        assert_eq!(scene.scene_id_for_locator(&locator(7)), None);
+        assert!(!scene.elements.iter().any(|element| {
+            matches!(element.kind, SceneElementKind::SelectionItem { .. })
+                && element.label() == "Open workspace"
+        }));
+        let choice = scene
+            .element(scene.scene_id_for_locator(&locator(8)).unwrap())
+            .unwrap();
+        assert_eq!(intent_for_element(choice), UiIntent::BeginChoice);
     }
 
     #[test]

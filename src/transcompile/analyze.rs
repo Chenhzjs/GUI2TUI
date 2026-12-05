@@ -329,7 +329,12 @@ impl Analyzer {
         }
         if is_direct_control(node) {
             self.metrics.direct_controls += 1;
-            return self.control_region(node, parent_capabilities, parent_states, command_path);
+            let mut control =
+                self.control_region(node, parent_capabilities, parent_states, command_path);
+            if matches!(node.role, SemanticRole::Container | SemanticRole::ListItem) {
+                control.children = self.analyze_children(node, command_path);
+            }
+            return control;
         }
         if is_content_role(node) {
             let mut region = SemanticRegion::terminal_native(

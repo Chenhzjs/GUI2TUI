@@ -179,7 +179,12 @@ impl SceneCompiler<'_> {
                     self.compile_region(child);
                 }
             }
-            SemanticRegionKind::Control => self.compile_control(region),
+            SemanticRegionKind::Control => {
+                self.compile_control(region);
+                for child in &region.children {
+                    self.compile_region(child);
+                }
+            }
             SemanticRegionKind::Field => self.compile_field(region),
             SemanticRegionKind::Form => {
                 if let Some(label) = region
@@ -213,10 +218,7 @@ impl SceneCompiler<'_> {
                     PresentationStrategy::Selector,
                 );
                 for child in &region.children {
-                    self.compile_selection_control(child);
-                    for content in &child.children {
-                        self.compile_region(content);
-                    }
+                    self.compile_selection_member(child);
                 }
             }
             SemanticRegionKind::CommandSet => {
@@ -394,24 +396,44 @@ impl SceneCompiler<'_> {
         }
     }
 
-    fn compile_selection_control(&mut self, region: &SemanticRegion) {
+    fn compile_selection_member(&mut self, region: &SemanticRegion) {
         let Some(node) = region
             .source_nodes
             .first()
-            .and_then(|id| self.nodes.get(id))
+            .and_then(|id| self.nodes.get(id).copied())
         else {
+            for child in &region.children {
+                self.compile_region(child);
+            }
             return;
         };
         let selected = node.states.contains(&SemanticState::Selected);
+        let label = node_label(node);
+        let binding = self.binding(node, region);
+        let structural_item = node.role == SemanticRole::ListItem && binding.is_none();
+        let member_index = self.elements.len();
         self.push(
             SceneElementKind::SelectionItem {
-                label: node_label(node).unwrap_or_else(|| "Item".to_owned()),
+                label: label.clone().unwrap_or_else(|| "Item".to_owned()),
                 selected,
             },
             region.source_nodes.clone(),
-            self.binding(node, region),
+            binding,
             PresentationStrategy::Selector,
         );
+        for child in &region.children {
+            self.compile_region(child);
+        }
+        if structural_item
+            && self.elements[member_index + 1..].iter().any(|element| {
+                element.binding.as_ref().is_some_and(|binding| {
+                    binding.semantic_role == SemanticRole::Container
+                        && binding.capability == InteractionCapability::Activate
+                }) && label.as_deref().is_none_or(|label| element.label() == label)
+            })
+        {
+            self.elements.remove(member_index);
+        }
     }
 
     fn compile_control(&mut self, region: &SemanticRegion) {
@@ -433,9 +455,6 @@ impl SceneCompiler<'_> {
             && !node.name.as_deref().is_some_and(has_display_text)
             && !node.value.as_deref().is_some_and(has_display_text)
         {
-            for child in &region.children {
-                self.compile_region(child);
-            }
             return;
         }
         if node.role == SemanticRole::TextInput
@@ -502,6 +521,14 @@ impl SceneCompiler<'_> {
         } else {
             match node.role {
                 SemanticRole::Button | SemanticRole::Link | SemanticRole::Table => {
+                    SceneElementKind::Button { label }
+                }
+                SemanticRole::Container
+                    if region
+                        .interactions
+                        .iter()
+                        .any(|interaction| interaction.intent == UiIntent::Activate) =>
+                {
                     SceneElementKind::Button { label }
                 }
                 SemanticRole::ToggleButton => SceneElementKind::Toggle {

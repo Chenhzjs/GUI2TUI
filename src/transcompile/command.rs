@@ -207,14 +207,15 @@ impl CommandHierarchy {
             }
             if capability != InteractionCapability::None {
                 audit.safe_leaves += 1;
-                if !reachable.contains(&node.runtime_id) && is_command_role(&node.role) {
+                if !reachable.contains(&node.runtime_id)
+                    && let Some(intent) = command_intent(&node.role, capability)
+                {
                     audit.unreachable += 1;
                     audit.unreachable_commands.push(UnreachableCommand {
                         source: node.runtime_id,
                         role: node.role.clone(),
                         name: node.name.clone(),
-                        intent: capability_intent(capability)
-                            .expect("non-empty command capability maps to an intent"),
+                        intent,
                         reason: "safe semantic leaf was not indexed by CommandHierarchy",
                     });
                 }
@@ -249,15 +250,15 @@ fn has_safe_command_descendant(cache: &SemanticCache, id: RuntimeNodeId) -> bool
             return false;
         };
         let parent_capabilities = node.capabilities.as_slice();
-        (is_command_role(&child.role)
-            && interaction_capability(
-                &child.role,
-                &child.states,
-                &child.actions,
-                &child.capabilities,
-                parent_capabilities,
-                &node.states,
-            ) != InteractionCapability::None)
+        let capability = interaction_capability(
+            &child.role,
+            &child.states,
+            &child.actions,
+            &child.capabilities,
+            parent_capabilities,
+            &node.states,
+        );
+        command_intent(&child.role, capability).is_some()
             || has_safe_command_descendant(cache, *child_id)
     })
 }
@@ -283,24 +284,21 @@ fn collect_command_entries(
             parent_capabilities,
             &node.states,
         );
-        let command = (is_command_role(&child.role))
-            .then(|| capability_intent(capability))
-            .flatten()
-            .map(|intent| SemanticCommand {
-                source: child.runtime_id,
-                backend_locator: child.backend_locator.clone(),
-                label: command_label(child, intent),
-                scope,
-                intent,
-                enabled: !child.states.iter().any(
-                    |state| matches!(state, SemanticState::Other(value) if value == "disabled"),
-                ),
-                visible: command_is_visible(cache, child.runtime_id),
-                shortcut: child
-                    .actions
-                    .iter()
-                    .find_map(|action| action.keybinding.clone()),
-            });
+        let command = command_intent(&child.role, capability).map(|intent| SemanticCommand {
+            source: child.runtime_id,
+            backend_locator: child.backend_locator.clone(),
+            label: command_label(child, intent),
+            scope,
+            intent,
+            enabled: !child.states.iter().any(
+                |state| matches!(state, SemanticState::Other(value) if value == "disabled"),
+            ),
+            visible: command_is_visible(cache, child.runtime_id),
+            shortcut: child
+                .actions
+                .iter()
+                .find_map(|action| action.keybinding.clone()),
+        });
         if is_command_container(&child.role) || has_safe_command_descendant(cache, child.runtime_id)
         {
             let mut group = CommandGroup {
@@ -470,6 +468,16 @@ fn is_command_role(role: &SemanticRole) -> bool {
 fn is_command_container(role: &SemanticRole) -> bool {
     matches!(role, SemanticRole::MenuBar | SemanticRole::Menu)
         || matches!(role, SemanticRole::Unknown(value) if value == "tool bar" || value == "toolbar")
+}
+
+fn command_intent(role: &SemanticRole, capability: InteractionCapability) -> Option<UiIntent> {
+    if is_command_role(role)
+        || (*role == SemanticRole::Container && capability == InteractionCapability::Activate)
+    {
+        capability_intent(capability)
+    } else {
+        None
+    }
 }
 
 fn capability_intent(capability: InteractionCapability) -> Option<UiIntent> {

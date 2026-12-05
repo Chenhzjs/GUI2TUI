@@ -179,6 +179,17 @@ pub fn interaction_capability(
         }
         SemanticRole::Button if is_current_action_target(states) => UiIntent::Activate,
         SemanticRole::Button => return InteractionCapability::None,
+        SemanticRole::Container
+            if is_current_action_target(states)
+                && states.iter().any(
+                    |state| matches!(state, SemanticState::Other(value) if value == "showing" || value == "visible"),
+                )
+                && matches!(actions, [action] if compatible_action_names(role, UiIntent::Activate)
+                    .iter()
+                    .any(|name| action.name.eq_ignore_ascii_case(name))) =>
+        {
+            UiIntent::Activate
+        }
         SemanticRole::ListItem => {
             let enabled = states.iter().any(|state| {
                 matches!(state, SemanticState::Enabled)
