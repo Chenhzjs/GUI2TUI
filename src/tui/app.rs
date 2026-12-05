@@ -69,12 +69,9 @@ use super::{
     },
 };
 
-#[path = "agent.rs"]
+#[cfg(feature = "agent")]
 mod agent;
-#[path = "agent_document.rs"]
-mod agent_document;
-#[path = "agent_navigation.rs"]
-mod agent_navigation;
+#[cfg(feature = "agent")]
 pub use agent::{AgentExecutionError, AgentObservation};
 
 pub struct TuiApplication {
@@ -130,6 +127,7 @@ pub struct TuiApplication {
     external_text_requested: bool,
     external_text_target: Option<(RuntimeNodeId, BackendLocator, String)>,
     command_palette: Option<CommandPalette>,
+    #[cfg(feature = "agent")]
     published_directory: Option<(u64, HashMap<String, super::palette::DirectorySelection>)>,
     choice_overlay: Option<ChoiceOverlay>,
     content: ContentRuntime,
@@ -355,20 +353,13 @@ impl TuiApplication {
         std::mem::take(&mut self.external_text_requested)
     }
 
-    /// The parent uses this local locator to select a portable application
-    /// identity for the separate workflow runtime.
-    pub fn workflow_application_locator(&self) -> Option<&BackendLocator> {
-        (self.is_available()
-            && self.accepts_application_selector_shortcut()
-            && self.modality_task.is_none()
-            && self.capture_task.is_none()
-            && !self.external_text_requested)
-            .then_some(&self.application_locator)
-    }
-
-    pub fn workflow_application_id(&self) -> Option<String> {
-        self.workflow_application_locator()
-            .map(BackendLocator::encode)
+    /// Attach the opt-in relation archive to this application's current scope.
+    pub fn configure_relation_store(
+        &mut self,
+        path: &std::path::Path,
+        context: &str,
+    ) -> Result<(), String> {
+        self.changes.attach_store(path, context)
     }
 
     pub fn set_terminal_attached(&mut self, attached: bool) {
@@ -1196,6 +1187,7 @@ impl TuiApplication {
             external_text_requested: false,
             external_text_target: None,
             command_palette: None,
+            #[cfg(feature = "agent")]
             published_directory: None,
             choice_overlay: None,
             content,
@@ -8264,7 +8256,7 @@ mod tests {
         assert_eq!(actions.len(), document.operations.len());
         assert!(!actions.is_empty());
         assert!(!format!("{actions:?}").contains("OUTSIDE_BOUNDARY_LABEL"));
-        let wire = crate::transcompile::document::wire::to_agent_document(&document);
+        let wire = crate::transcompile::document::wire::to_public_document(&document);
         for operation in &document.operations {
             let label = document.operation_label(operation.target).unwrap();
             let human = actions

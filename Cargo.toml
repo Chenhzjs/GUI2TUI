@@ -6,6 +6,10 @@ rust-version = "1.88"
 description = "Accessibility-based semantic GUI inspector and interactive terminal UI"
 license = "MIT OR Apache-2.0"
 
+[features]
+default = ["agent"]
+agent = []
+
 [[bin]]
 name = "gui2tui-inspect"
 path = "src/main.rs"
@@ -39,6 +43,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 [[bin]]
 name = "gui2tui"
 path = "src/bin/gui2tui.rs"
+
+[[bin]]
+name = "gui2tui-agent"
+path = "src/bin/gui2tui-agent.rs"
+required-features = ["agent"]
 
 [[bin]]
 name = "gui2tui-local"

@@ -200,7 +200,7 @@ pub fn apply(document: &mut TuiDocument, mode: AnnotationMode) {
     if mode == AnnotationMode::Off {
         return;
     }
-    let base = super::wire::to_agent_document(document);
+    let base = super::wire::to_public_document(document);
     document.decision_annotations = Some(organize(&base, mode));
 }
 

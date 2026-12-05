@@ -1,6 +1,6 @@
 //! Full observation adapter. All organization lives in transcompile::document;
 //! publication and invocation stay within this TuiApplication's existing owner.
-use super::*;
+use super::super::*;
 use crate::{
     semantic::RelationState,
     transcompile::document::{self, DocumentInput, MetadataRead, TuiDocument},
@@ -103,16 +103,6 @@ fn focused_operation_discovery(
 }
 
 impl TuiApplication {
-    /// Shared Human/Agent opt-in archive; the context is caller-supplied provenance,
-    /// not an application-specific semantic rule or an executable identity.
-    pub fn configure_relation_store(
-        &mut self,
-        path: &std::path::Path,
-        context: &str,
-    ) -> Result<(), String> {
-        self.changes.attach_store(path, context)
-    }
-
     pub fn agent_export_experience(&self) -> Value {
         self.changes.export_experience()
     }
@@ -629,7 +619,7 @@ impl TuiApplication {
             crate::content::materialize::read_public_texts(&self.backend, &cache, &scopes, cancel)
                 .await?;
         let values_started = Instant::now();
-        let values = super::collect_value_domains(&self.backend, &cache, &scopes, cancel, false)
+        let values = collect_value_domains(&self.backend, &cache, &scopes, cancel, false)
             .await
             .map_err(|e| e.to_string())?;
         let values_ms = values_started.elapsed().as_secs_f64() * 1000.0;

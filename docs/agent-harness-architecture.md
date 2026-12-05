@@ -237,8 +237,11 @@ Jev 是当前 harness 的具体实现；G2T 的协议与执行权威不要求客
 - [JSONL bridge](../integrations/jev-anything/src/jev_anything/native.py)：`NativeBridge`。
 - [当前查询去重与导航记账](../integrations/jev-anything/src/jev_anything/exploration.py)：`ExplorationLedger`。
 - [Rust 请求分发](../src/bin/gui2tui-agent.rs)：观察、导航、执行和批量请求。
-- [共享文档与视图发布](../src/tui/agent_document.rs)、
-  [本地导航](../src/tui/agent_navigation.rs)、[权威执行](../src/tui/agent.rs)。
+- [Agent 适配层](../src/tui/app/agent/mod.rs)包含
+  [文档与视图发布](../src/tui/app/agent/document.rs)、
+  [本地导航](../src/tui/app/agent/navigation.rs)和
+  [受运行时校验的执行](../src/tui/app/agent/execution.rs)。该目录随 Cargo 的 `agent`
+  功能编译，默认启用。关闭默认功能可只构建 Human TUI，继续使用同一套语义、渲染和执行校验。
 - [研究控制器说明](../tests/research/tui_evaluation/README.md)：独立任务、oracle、
   请求完整性及费用政策。
 

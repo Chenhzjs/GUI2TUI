@@ -217,7 +217,7 @@ fn complete_public_text_fingerprint_preserves_preview_and_exact_bytes() {
     let mut document = build_document(&fixture.input()).unwrap();
     let original_cache = document.nodes[&id].value.clone();
     let fingerprint = |doc: &TuiDocument| {
-        wire::to_agent_document(doc)["nodes"]
+        wire::to_public_document(doc)["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -272,7 +272,7 @@ fn cached_value_completeness_requires_same_source_complete_public_text() {
     let id = fixture.id("/a/body");
     let mut document = build_document(&fixture.input()).unwrap();
     let value_flag = |doc: &TuiDocument| {
-        wire::to_agent_document(doc)["nodes"]
+        wire::to_public_document(doc)["nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -407,24 +407,27 @@ fn sensitive_sources_are_removed_before_relationship_labels_content_and_commands
             .unwrap();
         let mut document = build_document(&fixture.input()).unwrap();
         super::annotations::apply(&mut document, super::annotations::AnnotationMode::Contrast);
-        let refs = document
-            .nodes
-            .values()
-            .map(|n| {
-                (
-                    n.runtime_id,
-                    runtime.source_locator_ref(&n.backend_locator).unwrap(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        let augmented = wire::to_agent_document_with_source_refs(&document, &refs).unwrap();
-        assert!(!augmented.to_string().contains("SECRET_"));
-        assert_eq!(
-            augmented["nodes"].as_array().unwrap().len(),
-            document.nodes.len()
-        );
+        #[cfg(feature = "agent")]
+        {
+            let refs = document
+                .nodes
+                .values()
+                .map(|n| {
+                    (
+                        n.runtime_id,
+                        runtime.source_locator_ref(&n.backend_locator).unwrap(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            let augmented = wire::to_agent_document_with_source_refs(&document, &refs).unwrap();
+            assert!(!augmented.to_string().contains("SECRET_"));
+            assert_eq!(
+                augmented["nodes"].as_array().unwrap().len(),
+                document.nodes.len()
+            );
+        }
         assert!(
-            !wire::to_agent_document(&document)
+            !wire::to_public_document(&document)
                 .to_string()
                 .contains("SECRET_")
         );
@@ -439,6 +442,7 @@ fn sensitive_sources_are_removed_before_relationship_labels_content_and_commands
     }
 }
 
+#[cfg(feature = "agent")]
 #[test]
 fn source_locator_refs_preserve_wire_and_survive_snapshot_id_changes() {
     let mut runtime = crate::runtime::RuntimeSession::default();
@@ -478,7 +482,7 @@ fn source_locator_refs_preserve_wire_and_survive_snapshot_id_changes() {
             })
             .collect::<BTreeMap<_, _>>();
         target_refs.push(refs[&fixture.id("/a")].clone());
-        let original = wire::to_agent_document(&doc);
+        let original = wire::to_public_document(&doc);
         let mut augmented = wire::to_agent_document_with_source_refs(&doc, &refs).unwrap();
         assert_eq!(
             augmented["source_identity"]["version"],
@@ -824,7 +828,7 @@ fn checked_readback_distinguishes_unchecked_unexposed_and_failed_without_changin
         ));
         let source = fixture.id("/check");
         let doc = build_document(&fixture.input()).unwrap();
-        let wire = super::wire::to_agent_document(&doc);
+        let wire = super::wire::to_public_document(&doc);
         let row = wire["nodes"]
             .as_array()
             .unwrap()
@@ -867,7 +871,7 @@ fn text_default_attributes_keep_source_status_and_do_not_change_operations() {
         );
         let doc = build_document(&fixture.input()).unwrap();
         assert_eq!(doc.operations, operations);
-        let wire = super::wire::to_agent_document(&doc);
+        let wire = super::wire::to_public_document(&doc);
         let node = wire["nodes"]
             .as_array()
             .unwrap()
@@ -922,7 +926,7 @@ fn wire_is_complete_and_deterministic_with_shared_payloads_and_label_provenance(
     );
     let input = fixture.input();
     let document = build_document(&input).unwrap();
-    let wire = super::wire::to_agent_document(&document);
+    let wire = super::wire::to_public_document(&document);
     assert_eq!(wire["version"], super::wire::DOCUMENT_VERSION);
     assert_eq!(
         wire["nodes"].as_array().unwrap().len(),
@@ -954,7 +958,7 @@ fn wire_is_complete_and_deterministic_with_shared_payloads_and_label_provenance(
     assert!(!wire.to_string().contains("atspi1_"));
     assert_eq!(
         wire,
-        super::wire::to_agent_document(&build_document(&input).unwrap())
+        super::wire::to_public_document(&build_document(&input).unwrap())
     );
     let mut broken = document.clone();
     let index = broken.content.by_root_index(fixture.id("/a")).unwrap();
@@ -1010,7 +1014,7 @@ fn frozen_public_projection_reuses_the_shared_annotation_organizer() {
     use serde_json::json;
     let fixture = full_fixture();
     let mut doc = build_document(&fixture.input()).unwrap();
-    let original = wire::to_agent_document(&doc);
+    let original = wire::to_public_document(&doc);
     for mode in [
         AnnotationMode::Off,
         AnnotationMode::Relations,
@@ -1022,7 +1026,7 @@ fn frozen_public_projection_reuses_the_shared_annotation_organizer() {
             doc.decision_annotations
         );
     }
-    let unchanged = wire::to_agent_document(&build_document(&fixture.input()).unwrap());
+    let unchanged = wire::to_public_document(&build_document(&fixture.input()).unwrap());
     assert_eq!(original, unchanged);
     let mut broken = original.clone();
     broken["operations"][0]["target"] = json!(u64::MAX);
@@ -1051,7 +1055,7 @@ fn research_annotations_preserve_all_facts_and_prefer_owned_content_on_ties() {
         fixture.cache.refresh_node(fresh).unwrap();
     }
     let mut doc = build_document(&fixture.input()).unwrap();
-    let original = wire::to_agent_document(&doc);
+    let original = wire::to_public_document(&doc);
     annotations::apply(&mut doc, AnnotationMode::Relations);
     let contexts = doc.decision_annotations.as_ref().unwrap()["contexts"].clone();
     assert_eq!(
@@ -1138,7 +1142,7 @@ fn research_annotations_preserve_all_facts_and_prefer_owned_content_on_ties() {
             .unwrap()
             .contains("Report A")
     );
-    let mut annotated = wire::to_agent_document(&doc);
+    let mut annotated = wire::to_public_document(&doc);
     annotated
         .as_object_mut()
         .unwrap()
@@ -1334,7 +1338,7 @@ fn shared_structures_retain_unpositioned_cells_and_ignore_human_cursors() {
         TablePositionSource::Unavailable
     );
     assert_eq!(table.rows, None);
-    let before = wire::to_agent_document(&doc);
+    let before = wire::to_public_document(&doc);
     let mut human = SemanticTableModel::from_structure(table.clone());
     human.move_by(1, 0);
     assert_eq!(human.position.cell, Some(b));
@@ -1362,7 +1366,7 @@ fn shared_structures_retain_unpositioned_cells_and_ignore_human_cursors() {
     let mut human_collection = VirtualCollectionModel::from_structure(collection.clone());
     human_collection.move_realized(1);
     assert_eq!(human_collection.structure, *collection);
-    assert_eq!(wire::to_agent_document(&doc), before);
+    assert_eq!(wire::to_public_document(&doc), before);
     assert!(before["tables"][0].get("position").is_none());
     assert!(before["virtual_collections"][0].get("current").is_none());
     let mut broken = doc.clone();
@@ -1400,7 +1404,7 @@ fn shared_table_labels_never_derive_from_secret_descendants() {
     assert_eq!(doc.tables[0].cells.len(), 1);
     assert_eq!(doc.tables[0].cells[0].label_source, None);
     assert!(
-        !wire::to_agent_document(&doc)
+        !wire::to_public_document(&doc)
             .to_string()
             .contains("shared-table-secret")
     );
@@ -1429,7 +1433,7 @@ fn closed_anonymous_menu_placeholders_do_not_crowd_human_controls() {
     ));
     f.operations = public_operations(&f.cache, &f.scopes, &f.values);
     let doc = build_document(&f.input()).unwrap();
-    let before = wire::to_agent_document(&doc);
+    let before = wire::to_public_document(&doc);
     let human = doc.human_regions(&f.cache);
     fn contains(r: &SemanticRegion, id: RuntimeNodeId) -> bool {
         r.source_nodes.contains(&id) || r.children.iter().any(|child| contains(child, id))
@@ -1439,7 +1443,7 @@ fn closed_anonymous_menu_placeholders_do_not_crowd_human_controls() {
         assert!(contains(&human.root, f.id(path)));
     }
     assert!(doc.operations.iter().any(|op| op.target == f.id("/closed")));
-    assert_eq!(wire::to_agent_document(&doc), before);
+    assert_eq!(wire::to_public_document(&doc), before);
 }
 
 #[test]
@@ -1503,7 +1507,7 @@ fn named_input_action_contract_is_shared_without_inventing_submission() {
         doc.action_presentation(f.id("/password"), &operation)
             .is_none()
     );
-    let wire = wire::to_agent_document(&doc);
+    let wire = wire::to_public_document(&doc);
     let descriptor = wire["operations"]
         .as_array()
         .unwrap()
@@ -1624,7 +1628,7 @@ fn public_description_labels_actions_without_scene_or_showing_and_redacts_secret
     let label = doc.operation_label(fixture.id("/described")).unwrap();
     assert_eq!(label.display_label, "Clear search text");
     assert_eq!(label.origin, OperationLabelOrigin::PublicDescription);
-    let wire = wire::to_agent_document(&doc);
+    let wire = wire::to_public_document(&doc);
     assert!(!wire.to_string().contains("private-description-marker"));
     assert_eq!(
         wire["nodes"]
@@ -1674,7 +1678,7 @@ fn showing_readback_distinguishes_hidden_unexposed_and_failed_without_changing_f
         ));
         let id = fixture.id("/surface");
         let doc = build_document(&fixture.input()).unwrap();
-        let wire = super::wire::to_agent_document(&doc);
+        let wire = super::wire::to_public_document(&doc);
         let row = wire["nodes"]
             .as_array()
             .unwrap()
@@ -1738,7 +1742,7 @@ fn checked_action_state_is_adjacent_without_changing_wire_or_execution() {
             .detail_text()
             .contains("not an action effect")
     );
-    let before = wire::to_agent_document(&doc);
+    let before = wire::to_public_document(&doc);
     assert!(
         before["operations"][0]["action_semantics"]
             .get("target_checked_state")
@@ -1764,7 +1768,7 @@ fn checked_action_state_is_adjacent_without_changing_wire_or_execution() {
         palette.entries()[0].short_label(),
         "Action: Press · [MenuItem] Public option · AX area=Window · Showing=false"
     );
-    let after = wire::to_agent_document(&doc);
+    let after = wire::to_public_document(&doc);
     assert_eq!(before["operations"], after["operations"]);
     let target_row = after["nodes"]
         .as_array()

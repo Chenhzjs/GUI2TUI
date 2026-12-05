@@ -1,6 +1,6 @@
 //! Native observation/dispatch boundary for external decision clients.
 //! Model output is an observation-local operation ID, never an AT-SPI command.
-use super::*;
+use super::super::*;
 use crate::semantic::CachedSemanticNode;
 #[cfg(test)]
 use crate::semantic::TextInputKind;
@@ -617,7 +617,7 @@ impl TuiApplication {
                 .refresh_node(&locator, false)
                 .await
                 .map_err(|e| e.to_string())?;
-            if !super::super::action::is_public_action_target(&fresh.states)
+            if !crate::tui::action::is_public_action_target(&fresh.states)
                 || fresh.actions.iter().filter(|a| &a.name == name).count() != 1
             {
                 return Err("Public action no longer available".into());

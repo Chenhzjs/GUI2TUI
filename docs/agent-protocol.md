@@ -1,6 +1,8 @@
 # Development decision-client boundary
 
-`cargo build --locked --bin gui2tui-agent` builds an opt-in development binary.
+`cargo build --locked --bin gui2tui-agent` builds the development bridge with
+the default `agent` feature. A Human TUI build with `--no-default-features`
+excludes the bridge and the F7 workflow launcher.
 It reads one JSON request per stdin line and writes one JSON response per stdout
 line. Diagnostics use stderr. The same `TuiApplication`, semantic cache,
 interaction scope, runtime generation and operation authority persist for the

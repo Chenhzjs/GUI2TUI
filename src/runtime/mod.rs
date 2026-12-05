@@ -38,6 +38,7 @@ pub struct ApplicationGenerationId(pub u64);
 
 /// Read-only provenance, never an operation ticket or a callable locator.
 /// Tokens contain no locator, label, text, or digest of those values.
+#[cfg(feature = "agent")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SourceLocatorRef {
     session: RuntimeSessionId,
@@ -45,6 +46,7 @@ pub(crate) struct SourceLocatorRef {
     locator: BackendLocator,
     token: String,
 }
+#[cfg(feature = "agent")]
 impl std::fmt::Debug for SourceLocatorRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("SourceLocatorRef")
@@ -52,6 +54,7 @@ impl std::fmt::Debug for SourceLocatorRef {
             .finish()
     }
 }
+#[cfg(feature = "agent")]
 impl SourceLocatorRef {
     pub(crate) fn token(&self) -> &str {
         &self.token
@@ -198,6 +201,7 @@ pub struct RuntimeSession {
     application: Option<BackendLocator>,
     operations: HashMap<OperationId, Operation>,
     next_operation: u64,
+    #[cfg(feature = "agent")]
     source_locator_refs: HashMap<BackendLocator, SourceLocatorRef>,
 }
 impl Default for RuntimeSession {
@@ -214,6 +218,7 @@ impl Default for RuntimeSession {
             application: None,
             operations: HashMap::new(),
             next_operation: 1,
+            #[cfg(feature = "agent")]
             source_locator_refs: HashMap::new(),
         }
     }
@@ -235,6 +240,7 @@ impl RuntimeSession {
     }
     /// Called by the owner only for the privacy-checked public document.
     /// Exact address continuity does not establish logical item lifetime.
+    #[cfg(feature = "agent")]
     pub(crate) fn source_locator_ref(
         &mut self,
         locator: &BackendLocator,
@@ -276,6 +282,7 @@ impl RuntimeSession {
         }
         self.generation = None;
         self.application = None;
+        #[cfg(feature = "agent")]
         self.source_locator_refs.clear();
         self.state = SessionState::Degraded;
     }
@@ -398,6 +405,7 @@ mod tests {
     fn app() -> BackendLocator {
         BackendLocator::new(":1.2", "/app")
     }
+    #[cfg(feature = "agent")]
     #[test]
     fn source_locator_refs_are_private_address_bound_and_generation_scoped() {
         let mut session = RuntimeSession::default();

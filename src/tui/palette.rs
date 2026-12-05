@@ -200,6 +200,7 @@ pub(crate) fn detail_lines(text: &str, width: u16) -> Vec<String> {
 }
 
 /// An opaque, read-only selection captured from an actually published row.
+#[cfg(feature = "agent")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectorySelection {
     owner: (
@@ -216,6 +217,7 @@ pub struct CommandPalette {
     hierarchy: CommandHierarchy,
     active_scope: InteractionScopeId,
     query: String,
+    #[cfg(feature = "agent")]
     navigation_query: Option<(Option<String>, bool)>,
     selected: usize,
     group_path: Vec<usize>,
@@ -249,6 +251,7 @@ impl CommandPalette {
             hierarchy,
             active_scope,
             query: String::new(),
+            #[cfg(feature = "agent")]
             navigation_query: None,
             selected: 0,
             group_path: Vec::new(),
@@ -314,6 +317,7 @@ impl CommandPalette {
         ))
     }
 
+    #[cfg(any(feature = "agent", test))]
     pub(crate) fn match_basis(&self) -> &'static str {
         self.entries
             .first()
@@ -321,6 +325,7 @@ impl CommandPalette {
             .unwrap_or("literal_text")
     }
 
+    #[cfg(any(feature = "agent", test))]
     pub(crate) fn has_word_suggestions(&self) -> bool {
         self.entries.iter().any(PaletteEntry::is_query_suggestion)
     }
@@ -392,10 +397,12 @@ impl CommandPalette {
         true
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn can_leave_command_group(&self) -> bool {
         self.directory.is_none() && self.query.is_empty() && !self.group_path.is_empty()
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn leave_command_group(&mut self) -> bool {
         if !self.can_leave_command_group() {
             return false;
@@ -405,6 +412,7 @@ impl CommandPalette {
         true
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn directory_selection(&self, index: usize) -> Option<DirectorySelection> {
         if !self.directory_active() {
             return None;
@@ -417,6 +425,7 @@ impl CommandPalette {
         })
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn enter_published_directory(
         &mut self,
         selection: &DirectorySelection,
@@ -488,7 +497,10 @@ impl CommandPalette {
         self.directory_path.push(locator.clone());
         self.selected = 0;
         self.detail_scroll = 0;
-        self.navigation_query = None;
+        #[cfg(feature = "agent")]
+        {
+            self.navigation_query = None;
+        }
         self.rebuild();
         Ok(())
     }
@@ -566,7 +578,10 @@ impl CommandPalette {
                 self.directory_selection_valid = false;
             }
         }
-        self.navigation_query = previous.navigation_query.clone();
+        #[cfg(feature = "agent")]
+        {
+            self.navigation_query = previous.navigation_query.clone();
+        }
         self.rebuild();
         if let Some(old) = previous.entries.get(previous.selected) {
             if let Some(index) = self
@@ -585,11 +600,15 @@ impl CommandPalette {
     /// The same local query used by Human typing, without GUI key delivery.
     pub fn set_query(&mut self, query: String) {
         self.query = query;
-        self.navigation_query = None;
+        #[cfg(feature = "agent")]
+        {
+            self.navigation_query = None;
+        }
         self.detail_scroll = 0;
         self.rebuild();
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn set_navigation_query(
         &mut self,
         query: String,
@@ -602,12 +621,14 @@ impl CommandPalette {
         self.rebuild();
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn navigation_query(&self) -> Option<(String, Option<String>, bool)> {
         self.navigation_query
             .as_ref()
             .map(|(context, exact)| (self.query.clone(), context.clone(), *exact))
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn retain_entries(&mut self, mut matches: impl FnMut(&PaletteEntry) -> bool) {
         let selected = self.entries.get(self.selected).cloned();
         self.entries.retain(|entry| matches(entry));
@@ -620,6 +641,7 @@ impl CommandPalette {
             .unwrap_or(0);
     }
 
+    #[cfg(feature = "agent")]
     pub(crate) fn refresh_commands(
         &mut self,
         hierarchy: CommandHierarchy,
@@ -766,6 +788,7 @@ impl CommandPalette {
         if event.kind == KeyEventKind::Release {
             return PaletteOutcome::Continue;
         }
+        #[cfg(feature = "agent")]
         if !matches!(
             event.code,
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
@@ -1002,11 +1025,14 @@ impl CommandPalette {
     }
 
     fn can_suggest_words(&self) -> bool {
-        !self.query.trim().is_empty()
+        let can_suggest = !self.query.trim().is_empty();
+        #[cfg(feature = "agent")]
+        let can_suggest = can_suggest
             && !self
                 .navigation_query
                 .as_ref()
-                .is_some_and(|(_, exact)| *exact)
+                .is_some_and(|(_, exact)| *exact);
+        can_suggest
     }
 }
 
@@ -1203,8 +1229,11 @@ mod tests {
         palette.set_query("Linewrap".into());
         assert_eq!(palette.match_basis(), "public_search_hint");
         assert_eq!(palette.entries()[0].label, "Wrap Lines");
-        palette.set_navigation_query("Linewrap".into(), None, true);
-        assert!(palette.entries().is_empty());
+        #[cfg(feature = "agent")]
+        {
+            palette.set_navigation_query("Linewrap".into(), None, true);
+            assert!(palette.entries().is_empty());
+        }
         palette.public_actions.as_mut().unwrap()[0].public_description =
             Some("Break long paragraphs".into());
         palette.set_query("long paragraphs".into());
@@ -1222,12 +1251,15 @@ mod tests {
         assert_eq!(palette.entries().len(), 1);
         assert_eq!(palette.entries()[0].label, "Wrap Lines");
         assert!(palette.has_word_suggestions());
-        palette.set_navigation_query("Word Wrap".into(), None, true);
-        assert!(palette.entries().is_empty());
-        assert!(!palette.has_word_suggestions());
-        palette.set_navigation_query("Wrap Lines".into(), None, true);
-        assert_eq!(palette.entries().len(), 1);
-        assert!(!palette.has_word_suggestions());
+        #[cfg(feature = "agent")]
+        {
+            palette.set_navigation_query("Word Wrap".into(), None, true);
+            assert!(palette.entries().is_empty());
+            assert!(!palette.has_word_suggestions());
+            palette.set_navigation_query("Wrap Lines".into(), None, true);
+            assert_eq!(palette.entries().len(), 1);
+            assert!(!palette.has_word_suggestions());
+        }
         assert!(!matches_public_text("Statusbar", "Status Bar", true));
         assert!(matches_public_text("STATUS\u{a0} BAR", "statusbar", false));
         assert!(!matches_public_text("Status-bar", "Statusbar", false));
@@ -1403,6 +1435,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "agent")]
     #[test]
     fn navigation_predicate_survives_rebuild_and_human_typing_clears_it() {
         let scope = InteractionScopeId(RuntimeNodeId::new(1));
@@ -1607,13 +1640,16 @@ mod tests {
         };
         let mut palette = CommandPalette::new(hierarchy, scope, HashMap::new());
         assert!(palette.entries()[0].group);
-        let mut agent = palette.clone();
-        assert!(agent.can_enter_command_group());
-        assert!(agent.enter_command_group());
-        assert!(!agent.can_enter_command_group());
-        assert!(agent.can_leave_command_group());
-        assert!(agent.leave_command_group());
-        assert!(agent.can_enter_command_group());
+        #[cfg(feature = "agent")]
+        {
+            let mut agent = palette.clone();
+            assert!(agent.can_enter_command_group());
+            assert!(agent.enter_command_group());
+            assert!(!agent.can_enter_command_group());
+            assert!(agent.can_leave_command_group());
+            assert!(agent.leave_command_group());
+            assert!(agent.can_enter_command_group());
+        }
         palette.handle_key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(palette.entries()[0].label, "Open");
         palette.handle_key(KeyEvent::from(KeyCode::Char('o')));

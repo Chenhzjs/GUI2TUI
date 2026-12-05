@@ -324,6 +324,11 @@ cargo build --locked
 cargo test --all-targets --locked
 ```
 
+The default `agent` feature includes the optional `gui2tui-agent` JSONL bridge
+and the F7 workflow launcher. To build only the Human TUI without either entry
+point, use `cargo build --locked --no-default-features --bin gui2tui`. Both
+builds use the same Accessibility backends, renderer and operation authority.
+
 GUI2TUI reached v1.0 through internal architecture and validation milestones.
 Historical evidence remains under `docs/validation/` and the planning
 documents; it is provenance, not additional user setup.

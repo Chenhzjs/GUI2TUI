@@ -5,9 +5,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const DOCUMENT_VERSION: &str = "gui2tui.agent.document.v1";
+#[cfg(feature = "agent")]
 pub const SOURCE_IDENTITY_VERSION: &str = "gui2tui.source_locator_refs.v1";
 
 /// Add only owner-issued, non-callable provenance to this same document.
+#[cfg(feature = "agent")]
 pub(crate) fn to_agent_document_with_source_refs(
     doc: &TuiDocument,
     refs: &BTreeMap<RuntimeNodeId, crate::runtime::SourceLocatorRef>,
@@ -29,7 +31,7 @@ pub(crate) fn to_agent_document_with_source_refs(
     {
         return Err("Public source reference inventory is incomplete or ambiguous");
     }
-    let mut data = to_agent_document(doc);
+    let mut data = to_public_document(doc);
     for row in data["nodes"].as_array_mut().expect("serialized node array") {
         let id = RuntimeNodeId::new(row["id"].as_u64().expect("serialized source ID"));
         row["locator_ref"] = json!(refs[&id].token());
@@ -92,12 +94,16 @@ fn command_group(group: &CommandGroup) -> Value {
         }).collect::<Vec<_>>()})
 }
 
-pub fn agent_supports(operation: &PublicOperation) -> bool {
+/// Operations with an invocation descriptor in the v1 public document.
+pub fn supports_invocation(operation: &PublicOperation) -> bool {
     !matches!(
         operation,
         PublicOperation::EditRange | PublicOperation::ReadSelection
     )
 }
+
+#[cfg(feature = "agent")]
+pub use supports_invocation as agent_supports;
 
 pub fn operation_kind(operation: &PublicOperation) -> Value {
     match operation {
@@ -177,7 +183,10 @@ fn text_default_attributes(doc: &TuiDocument, source: RuntimeNodeId) -> Value {
         "coverage":"object_defaults_only","attributes":attributes})
 }
 
-pub fn to_agent_document(doc: &TuiDocument) -> Value {
+#[cfg(feature = "agent")]
+pub use to_public_document as to_agent_document;
+
+pub fn to_public_document(doc: &TuiDocument) -> Value {
     let mut boundaries = BTreeMap::<String, Value>::new();
     let relations: Vec<_> = doc.relations.iter().map(|(source,state)| {
         let mut row = json!({"source":source.get()});
@@ -271,7 +280,7 @@ pub fn to_agent_document(doc: &TuiDocument) -> Value {
             data["parameter_domain"] = parameter_domain(&op.parameter_domain);
             data["label_provenance"] = operation_label(doc, op.target);
             data["label"] = data["label_provenance"]["display_label"].clone();
-            data["agent_invocable"] = json!(agent_supports(&op.operation));
+            data["agent_invocable"] = json!(supports_invocation(&op.operation));
             if let Some(presentation) = doc.action_presentation(op.target, &op.operation) {
                 data["action_semantics"] = serde_json::to_value(presentation)
                     .expect("public action presentation is serializable");

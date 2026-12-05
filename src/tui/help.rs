@@ -60,7 +60,23 @@ impl HelpContext {
         }
     }
 }
-pub const GLOBAL: &str = "\n\nF1: help in every context | ?: help outside text input\nF7: workflow center from Scene (optional Jev client; record/review/save/play)\nF12: contents-free runtime status (F12/Esc returns)\nCtrl-C: quit and restore the terminal\nHelp: Up/Down scroll | Esc/F1/? return";
+macro_rules! global_help {
+    ($workflow:literal) => {
+        concat!(
+            "\n\nF1: help in every context | ?: help outside text input\n",
+            $workflow,
+            "F12: contents-free runtime status (F12/Esc returns)\n",
+            "Ctrl-C: quit and restore the terminal\n",
+            "Help: Up/Down scroll | Esc/F1/? return"
+        )
+    };
+}
+
+#[cfg(feature = "agent")]
+pub const GLOBAL: &str =
+    global_help!("F7: workflow center from Scene (optional Jev client; record/review/save/play)\n");
+#[cfg(not(feature = "agent"))]
+pub const GLOBAL: &str = global_help!("");
 
 #[cfg(test)]
 mod tests {
@@ -89,6 +105,10 @@ mod tests {
             key_to_intent(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL)),
             Some(UiIntent::SubregionNext)
         );
+    }
+    #[test]
+    fn global_help_only_advertises_workflow_center_with_agent_feature() {
+        assert_eq!(GLOBAL.contains("F7:"), cfg!(feature = "agent"));
     }
     #[test]
     fn question_mark_in_edit_mode_remains_text() {

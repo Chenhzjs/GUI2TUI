@@ -474,6 +474,7 @@ mod tests {
                     .is_some_and(|(_, l)| *l == BackendLocator::new(":1.70", "/preferences"))
             })
             .unwrap();
+        #[cfg(feature = "agent")]
         let published = old.directory_selection(old.selected).unwrap();
         let (_, _, _, mut fresh) = fixture(true);
         fresh.directory.as_mut().unwrap().owner = old.directory.as_ref().unwrap().owner.clone();
@@ -487,12 +488,15 @@ mod tests {
                 .1,
             BackendLocator::new(":1.70", "/preferences")
         );
-        let mut direct = fresh.clone();
-        direct.enter_published_directory(&published).unwrap();
-        assert_eq!(
-            direct.directory_path.last(),
-            Some(&BackendLocator::new(":1.70", "/preferences"))
-        );
+        #[cfg(feature = "agent")]
+        {
+            let mut direct = fresh.clone();
+            direct.enter_published_directory(&published).unwrap();
+            assert_eq!(
+                direct.directory_path.last(),
+                Some(&BackendLocator::new(":1.70", "/preferences"))
+            );
+        }
         let mut gone = fresh.clone();
         gone.directory
             .as_mut()
@@ -502,12 +506,14 @@ mod tests {
         gone.restore_query_and_exact_selection(&fresh);
         assert!(!gone.can_enter_directory());
         assert!(gone.enter_directory().is_err());
+        #[cfg(feature = "agent")]
         assert!(gone.enter_published_directory(&published).is_err());
         let mut other = fresh.clone();
         other.directory.as_mut().unwrap().owner.1 = crate::runtime::ApplicationGenerationId(2);
         other.restore_query_and_exact_selection(&fresh);
         assert!(other.directory_path.is_empty());
         assert!(!other.can_enter_directory());
+        #[cfg(feature = "agent")]
         assert!(other.enter_published_directory(&published).is_err());
     }
 }

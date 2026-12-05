@@ -1,5 +1,5 @@
 //! Bounded local navigation over the existing Human TUI. Never activates a GUI.
-use super::*;
+use super::super::*;
 use crate::transcompile::command::matches_public_text as matches_text;
 use crate::transcompile::document;
 use serde_json::{Value, json};

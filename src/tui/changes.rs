@@ -68,7 +68,7 @@ fn display_fact(value: Option<&Value>) -> String {
 impl Changes {
     pub fn update(&mut self, document: &TuiDocument) {
         // Reuse the canonical public serialization, including read knownness.
-        let wire = wire::to_agent_document(document);
+        let wire = wire::to_public_document(document);
         let namespace = format!(
             "{:?}/{:?}",
             document.observation.session, document.observation.generation
@@ -263,7 +263,7 @@ impl Changes {
             super::app::public_action_entries_for_document(document)
         {
             let key = locator.encode();
-            if sources.contains_key(&key) && wire::agent_supports(&operation) {
+            if sources.contains_key(&key) && wire::supports_invocation(&operation) {
                 self.inspection.entry(key).or_default().push(query);
             }
         }
@@ -533,6 +533,7 @@ impl Changes {
 
     /// Read-only F3 lookups for the source of each displayed feedback row.
     /// Row numbers are zero-based terminal rows. Offscreen history stays local.
+    #[cfg(feature = "agent")]
     pub(crate) fn inline_source_refs(&self, area: ratatui::layout::Rect) -> Vec<Value> {
         let top = self.content_area(area).height;
         let available = usize::from(area.height.saturating_sub(top).saturating_sub(2));
