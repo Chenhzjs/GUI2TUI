@@ -991,7 +991,10 @@ fn is_command_container(node: &SemanticNode) -> bool {
             && node.children.iter().all(|child| {
                 matches!(child.role, SemanticRole::Button | SemanticRole::MenuItem)
                     && !child.actions.is_empty()
-            }))
+            })
+            // The child cluster is a heuristic. Preserve a container's own
+            // advertised control and project the children separately.
+            && !is_direct_control(node))
 }
 
 fn has_editable_descendant(node: &SemanticNode) -> bool {

@@ -8578,9 +8578,13 @@ mod tests {
         disclosure.states.push(SemanticState::Collapsed);
         disclosure.states.push(SemanticState::Other("expandable".into()));
         disclosure.actions.push(action("expand"));
+        let mut details = make(10, SemanticRole::Button, Some("Details"));
+        details.actions.push(action("press"));
+        let mut options = make(11, SemanticRole::Button, Some("Options"));
+        options.actions.push(action("press"));
         let mut row = make(5, SemanticRole::Container, Some("Open workspace"));
         row.actions.push(action("press"));
-        row.children.push(disclosure);
+        row.children.extend([disclosure, details, options]);
         let mut hidden = make(7, SemanticRole::Container, Some("Open workspace"));
         hidden.states = vec![SemanticState::Other("hidden".into())];
         hidden.actions.push(action("press"));
@@ -8617,6 +8621,9 @@ mod tests {
             .element(scene.scene_id_for_locator(&locator(6)).unwrap())
             .unwrap();
         assert_eq!(intent_for_element(disclosure), UiIntent::Expand);
+        for id in [10, 11] {
+            assert!(scene.scene_id_for_locator(&locator(id)).is_some());
+        }
         assert_eq!(scene.scene_id_for_locator(&locator(2)), None);
         assert_eq!(scene.scene_id_for_locator(&locator(3)), None);
         assert_eq!(scene.scene_id_for_locator(&locator(7)), None);
