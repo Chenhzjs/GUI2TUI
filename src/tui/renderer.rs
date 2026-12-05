@@ -1038,12 +1038,39 @@ fn render_support_bar(
     children: &[&LayoutNode],
     hit_regions: &mut Vec<HitRegion>,
 ) {
-    if area.height < 2 {
+    if area.is_empty() {
         return;
     }
-    let block = Block::default()
-        .title(" Application controls ")
-        .borders(Borders::ALL);
+    let active_region = context.active_region.and_then(|active| {
+        let focused = context.focused.and_then(|id| context.scene.element(id))?;
+        let mut supporting = Vec::new();
+        for child in children {
+            collect_visible_regions(plan, child, &mut supporting);
+        }
+        supporting.into_iter().find(|region| {
+            region.id == active
+                && focused
+                    .sources
+                    .iter()
+                    .any(|source| region.presentation.source_nodes.contains(source))
+        })
+    });
+    let title = active_region.map_or_else(
+        || " Application controls ".into(),
+        |region| format!(" Application controls · {} ", spatial_title(region)),
+    );
+    if area.height == 1 {
+        if let Some(active) = active_region {
+            render_surface_rows(frame, area, context, active, hit_regions);
+        }
+        return;
+    }
+    let borders = if active_region.is_some() && area.height == 2 {
+        Borders::TOP | Borders::LEFT | Borders::RIGHT
+    } else {
+        Borders::ALL
+    };
+    let block = Block::default().title(title).borders(borders);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let mut labels = Vec::new();
@@ -1051,7 +1078,9 @@ fn render_support_bar(
         let Some(region) = region_for_node(plan, child) else {
             continue;
         };
-        if region.importance == LayoutImportance::Structural {
+        if region.importance == LayoutImportance::Structural
+            || active_region.is_some_and(|active| region.id == active.id)
+        {
             continue;
         }
         let sources = &region.presentation.source_nodes;
@@ -1082,15 +1111,30 @@ fn render_support_bar(
             break;
         }
     }
+    let mut summary = inner;
+    if let Some(active) = active_region {
+        // Keep the primary pane's size. Give the active supporting surface
+        // normal focus scrolling and hit targets within the existing bar.
+        summary.height = u16::from(!labels.is_empty() && inner.height > 1);
+        let active_rows = inner.height - summary.height;
+        render_surface_rows(
+            frame,
+            Rect::new(inner.x, inner.y, inner.width, active_rows),
+            context,
+            active,
+            hit_regions,
+        );
+        summary.y = inner.y.saturating_add(active_rows);
+    }
+    if summary.is_empty() {
+        return;
+    }
     let line = if labels.is_empty() {
         "(no secondary semantic regions)".to_owned()
     } else {
         labels.join("  ·  ")
     };
-    frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), inner);
-    // Supporting controls remain reachable through the normal focus model;
-    // the compact bar is a visual summary rather than a second action model.
-    let _ = (context, hit_regions);
+    frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), summary);
 }
 
 fn layout_node_visible(plan: &TuiLayoutPlan, node: &LayoutNode) -> bool {
@@ -1403,6 +1447,19 @@ fn render_spatial_leaf(
         render_compact_surface(frame, inner, context, region, hit_regions);
         return;
     }
+    render_surface_rows(frame, inner, context, region, hit_regions);
+}
+
+fn render_surface_rows(
+    frame: &mut Frame<'_>,
+    inner: Rect,
+    context: &RenderContext<'_>,
+    region: &SpatialRegion,
+    hit_regions: &mut Vec<HitRegion>,
+) {
+    if inner.is_empty() {
+        return;
+    }
     let sources = &region.presentation.source_nodes;
     let mut elements = context
         .scene
@@ -1425,7 +1482,7 @@ fn render_spatial_leaf(
             // command surface.
             elements.sort_by_key(|element| context.focused != Some(element.id));
             usize::from(if context.active_region == Some(region.id) {
-                inner.height.saturating_sub(1).min(8)
+                inner.height.saturating_sub(1).clamp(1, 8)
             } else {
                 inner.height.saturating_sub(1).min(3)
             })
@@ -2666,6 +2723,117 @@ mod tests {
         assert!(!rendered.contains("line 0"));
         assert!(!rendered.contains("line 19"));
         assert!(rendered.contains("preview (partial)"));
+    }
+
+    #[test]
+    fn support_bar_reveals_the_focused_row_with_its_exact_mouse_hit() {
+        let (mut scene, mut plan, inline) = inline_document_fixture();
+        let navigation = SpatialRegionId(1);
+        let focused = SceneElementId::new(16);
+        for id in 1..=4 {
+            let mut region = spatial_region(
+                id,
+                if id == 1 { "Navigation" } else { "Tools" },
+                RegionPresentationKind::ChoiceList,
+                crate::transcompile::LayoutDemand::Supporting,
+            );
+            let count = if id == 1 { 6 } else { 1 };
+            for index in 1..=count {
+                let source = RuntimeNodeId::new(id * 10 + index);
+                let mut row = element(SceneElementKind::Button {
+                    label: if id == 1 {
+                        format!("Navigation row {index}")
+                    } else {
+                        format!("Supporting tool {id}")
+                    },
+                });
+                row.id = SceneElementId::new(source.get());
+                row.sources = vec![source];
+                let binding = row.binding.as_mut().unwrap();
+                binding.runtime_id = source;
+                binding.backend_locator =
+                    BackendLocator::new(":1.2", format!("/node/{}", source.get()));
+                region.presentation.source_nodes.push(source);
+                scene.elements.push(row);
+            }
+            plan.regions.push(region);
+        }
+        plan.root = LayoutNode::Stack(
+            plan.regions
+                .iter()
+                .map(|region| LayoutNode::Leaf(region.id))
+                .collect(),
+        );
+
+        for (width, height) in [(165, 32), (54, 10)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut primary_height = None;
+            for active in [SpatialRegionId(0), navigation] {
+                let mut output = RenderOutput::default();
+                terminal
+                    .draw(|frame| {
+                        render_spatial_node(
+                            frame,
+                            frame.area(),
+                            &RenderContext {
+                                scene: &scene,
+                                interaction_scope: None,
+                                focused: (active == navigation).then_some(focused),
+                                scroll_offset: 0,
+                                status: "",
+                                application_available: true,
+                                external_text_handler_available: false,
+                                edit_session: None,
+                                palette: None,
+                                choice: None,
+                                content: None,
+                                spatial: Some(&plan),
+                                active_region: Some(active),
+                                inline_content: Some(inline.clone()),
+                            },
+                            &plan,
+                            &plan.root,
+                            &mut output,
+                        );
+                    })
+                    .unwrap();
+                let rendered: Vec<String> = terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .chunks_exact(usize::from(width))
+                    .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+                    .collect();
+                assert!(rendered.iter().any(|row| row.contains("line 0")));
+                assert!(rendered.iter().any(|row| row.contains("Application controls")));
+                if width == 165 {
+                    assert!(rendered.iter().any(|row| row.contains("Supporting tool 2")));
+                }
+                let viewport = output.inline_viewport.as_ref().unwrap();
+                if let Some(prior) = primary_height.replace(viewport.height) {
+                    assert_eq!(viewport.height, prior);
+                }
+                let target = rendered
+                    .iter()
+                    .position(|row| row.contains("> [Navigation row 6]"));
+                if active == navigation {
+                    let hit = output
+                        .hit_regions
+                        .iter()
+                        .find(|hit| hit.scene_id == focused)
+                        .unwrap();
+                    assert_eq!(target, Some(usize::from(hit.rect.y)));
+                    assert_eq!(hit.interaction, HitInteraction::Activate);
+                    assert!(!output
+                        .hit_regions
+                        .iter()
+                        .any(|hit| hit.scene_id == SceneElementId::new(21)));
+                } else {
+                    assert_eq!(target, None);
+                    assert!(output.hit_regions.is_empty());
+                }
+            }
+        }
     }
 
     #[test]
