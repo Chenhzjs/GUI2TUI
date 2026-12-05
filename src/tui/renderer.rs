@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::{
     content::{ContentSearchResult, ReaderBlock, SearchProgress, SearchState},
-    semantic::SemanticCapability,
+    semantic::{RuntimeNodeId, SemanticCapability},
     transcompile::ChoiceOption,
     transcompile::{
         LayoutImportance, LayoutNode, RegionPresentationKind, SceneElement, SceneElementId,
@@ -45,6 +45,7 @@ pub struct RenderContext<'a> {
 
 #[derive(Clone, Debug)]
 pub struct InlineContentRender {
+    pub root: Option<RuntimeNodeId>,
     pub title: String,
     pub lines: Vec<String>,
     pub scroll_offset: u16,
@@ -52,6 +53,7 @@ pub struct InlineContentRender {
 }
 
 pub struct InlineViewport {
+    pub root: Option<RuntimeNodeId>,
     pub offset: u16,
     pub content_height: u16,
     pub height: u16,
@@ -1352,6 +1354,7 @@ fn render_spatial_leaf(
             let offset = inline.scroll_offset.min(content_height.saturating_sub(body.height));
             if !body.is_empty() {
                 output.inline_viewport = Some(InlineViewport {
+                    root: inline.root,
                     offset,
                     content_height,
                     height: body.height,
@@ -2605,6 +2608,7 @@ mod tests {
         };
         let lines = (0..20).map(|line| format!("line {line}")).collect();
         let inline = InlineContentRender {
+            root: Some(RuntimeNodeId::new(1)),
             title: "Long document title ".repeat(20),
             lines,
             scroll_offset: 0,

@@ -1341,6 +1341,7 @@ impl TuiApplication {
             == crate::transcompile::RegionPresentationKind::GraphicalPlaceholder
         {
             return Some(InlineContentRender {
+                root: None,
                 title: primary.presentation.title.clone(),
                 lines: vec![
                     "[fidelity-required content]".into(),
@@ -1436,6 +1437,7 @@ impl TuiApplication {
             }
             let lines = compress_degradation_lines(lines);
             return Some(InlineContentRender {
+                root: Some(root),
                 title: model
                     .metadata
                     .title
@@ -2068,6 +2070,10 @@ impl TuiApplication {
         self.project_document_if_needed();
         use crossterm::event::{KeyCode, KeyEventKind};
         if key.kind == KeyEventKind::Release {
+            return false;
+        }
+        if key.code == KeyCode::F(9) && key.modifiers.is_empty() {
+            self.open_reader_shortcut().await;
             return false;
         }
         if key.code == KeyCode::Char('c')
@@ -2703,6 +2709,99 @@ impl TuiApplication {
             return;
         }
         self.begin_reader_root(root, Some(scene_id)).await;
+    }
+
+    async fn open_reader_shortcut(&mut self) {
+        if !self.is_available() {
+            self.status = "Reader is unavailable while the application is disconnected".into();
+            return;
+        }
+        if self
+            .content_view
+            .as_ref()
+            .is_some_and(|view| view.mode == ContentViewMode::Reader)
+        {
+            return;
+        }
+        if !self.accepts_application_selector_shortcut() {
+            self.status = "Close the current panel before opening Reader".into();
+            return;
+        }
+        let candidates = self.public_reader_candidates(true, |_, _| true);
+        let root = match candidates.as_slice() {
+            [] => {
+                self.status = "No readable document is available in the current scope".into();
+                return;
+            }
+            [(root, _)] => Some(*root),
+            // An already displayed preview names an otherwise ambiguous public source.
+            _ => self
+                .inline_viewport
+                .as_ref()
+                .and_then(|preview| preview.root)
+                .filter(|root| candidates.iter().any(|(candidate, _)| root == candidate)),
+        };
+        match root {
+            Some(root) => {
+                if let Err(error) = self.open_public_reader(root).await {
+                    self.status = format!("Could not open Reader: {error}");
+                }
+            }
+            None => {
+                self.status =
+                    "Several readable documents are available; focus a document first".into();
+            }
+        }
+    }
+
+    fn public_reader_candidates(
+        &self,
+        prefer_focused: bool,
+        mut accept: impl FnMut(RuntimeNodeId, &str) -> bool,
+    ) -> Vec<(RuntimeNodeId, String)> {
+        let mut candidates = self
+            .content
+            .catalog()
+            .models()
+            .filter_map(|model| {
+                let root = model.root;
+                if !self.scopes.allows_node(root)
+                    || crate::transcompile::document::secret_source(&self.cache, root)
+                {
+                    return None;
+                }
+                let label = self.document.content_label(root).0;
+                accept(root, &label).then_some((root, label))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(root, _)| *root);
+        if prefer_focused
+            && let Some(binding) = self
+                .focus
+                .current()
+                .and_then(|id| self.scene.element(id))
+                .and_then(|element| element.binding.as_ref())
+            && candidates
+                .iter()
+                .any(|(root, _)| *root == binding.runtime_id)
+        {
+            candidates.retain(|(root, _)| *root == binding.runtime_id);
+        }
+        candidates
+    }
+
+    async fn open_public_reader(
+        &mut self,
+        root: RuntimeNodeId,
+    ) -> Result<bool, crate::runtime::RuntimeError> {
+        let ticket = self.runtime.begin(
+            crate::runtime::OperationKind::SnapshotAcquisition,
+            self.refresh_cancel.clone(),
+        )?;
+        self.command_palette = None;
+        let opened = self.begin_reader_root(root, self.focus.current()).await;
+        self.runtime.complete(&ticket)?;
+        Ok(opened)
     }
 
     /// One read-only Reader entry for Human focus and explicit TUI source queries.

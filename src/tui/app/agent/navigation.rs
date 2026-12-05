@@ -417,52 +417,29 @@ impl TuiApplication {
             self.refresh_content_view().await;
             return Ok(json!({"status":"opened","steps":1}));
         }
-        let focused = self
-            .focus
-            .current()
-            .and_then(|id| self.scene.element(id))
-            .and_then(|e| e.binding.as_ref())
-            .map(|b| b.runtime_id);
-        let mut found = self
-            .content
-            .catalog()
-            .models()
-            .filter_map(|model| {
-                let root = model.root;
-                if !self.scopes.allows_node(root) || document::secret_source(&self.cache, root) {
-                    return None;
+        let found = self.public_reader_candidates(query.is_none(), |root, label| {
+            if query.is_some_and(|q| !matches_text(label, q, exact)) {
+                return false;
+            }
+            let Some(q) = context else {
+                return true;
+            };
+            let mut id = Some(root);
+            while let Some(current) = id {
+                let Some(node) = self.document.nodes.get(&current) else {
+                    break;
+                };
+                if node
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| matches_text(name, q, false))
+                {
+                    return true;
                 }
-                let label = self.document.content_label(root).0;
-                if query.is_some_and(|q| !matches_text(&label, q, exact)) {
-                    return None;
-                }
-                if let Some(q) = context {
-                    let mut id = Some(root);
-                    let mut matched = false;
-                    while let Some(current) = id {
-                        let Some(node) = self.document.nodes.get(&current) else {
-                            break;
-                        };
-                        matched |= node
-                            .name
-                            .as_deref()
-                            .is_some_and(|name| matches_text(name, q, false));
-                        id = node.parent;
-                    }
-                    if !matched {
-                        return None;
-                    }
-                }
-                Some((root, label))
-            })
-            .collect::<Vec<_>>();
-        found.sort_by_key(|(id, _)| *id);
-        if query.is_none()
-            && let Some(target) = focused
-            && found.iter().any(|(id, _)| *id == target)
-        {
-            found.retain(|(id, _)| *id == target);
-        }
+                id = node.parent;
+            }
+            false
+        });
         let matches = found
             .iter()
             .map(|(root, label)| json!({"root":root.get(),"label":label}))
@@ -473,16 +450,10 @@ impl TuiApplication {
             );
         }
         let root = found[0].0;
-        let ticket = self
-            .runtime
-            .begin(
-                crate::runtime::OperationKind::SnapshotAcquisition,
-                self.refresh_cancel.clone(),
-            )
+        let opened = self
+            .open_public_reader(root)
+            .await
             .map_err(|e| e.to_string())?;
-        self.command_palette = None;
-        let opened = self.begin_reader_root(root, self.focus.current()).await;
-        self.runtime.complete(&ticket).map_err(|e| e.to_string())?;
         Ok(
             json!({"status":if opened{"opened"}else{"unavailable"},"steps":1,"root":root.get(),"matches":matches}),
         )
