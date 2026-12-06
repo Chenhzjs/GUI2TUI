@@ -17,7 +17,7 @@ use thiserror::Error;
 
 use super::{ApplicationRef, InspectOptions, external_text_limit};
 use crate::semantic::{
-    BackendLocator, DebugInfo, MacAxLocator, RuntimeIdAllocator, SemanticAction,
+    BackendLocator, DebugInfo, Geometry, MacAxLocator, RuntimeIdAllocator, SemanticAction,
     SemanticCapability, SemanticNode, SemanticRole, SemanticState, TextInputKind, TreeTruncation,
 };
 
@@ -817,6 +817,8 @@ impl NativeAx {
             "AXExpanded",
             "AXHidden",
             "AXBusy",
+            "AXPosition",
+            "AXSize",
         ];
         let strings = names
             .iter()
@@ -855,6 +857,8 @@ impl NativeAx {
             expanded,
             hidden,
             busy,
+            position,
+            size,
         ] = values.as_slice()
         else {
             return Err(MacAxError::Unsupported(
@@ -873,6 +877,10 @@ impl NativeAx {
             expanded: expanded.as_bool(),
             hidden: hidden.as_bool(),
             busy: busy.as_bool(),
+            geometry: position
+                .ax_coordinate_pair(AX_VALUE_POINT)
+                .zip(size.ax_coordinate_pair(AX_VALUE_SIZE))
+                .and_then(|(position, size)| screen_geometry(position, size)),
         })
     }
 }
@@ -889,6 +897,7 @@ struct Metadata {
     expanded: Option<bool>,
     hidden: Option<bool>,
     busy: Option<bool>,
+    geometry: Option<Geometry>,
 }
 
 struct TreeReader<'a> {
@@ -1115,12 +1124,18 @@ impl<'a> TreeReader<'a> {
         let name = title
             .or_else(|| metadata.description.clone())
             .or(metadata.placeholder);
+        let geometry = if secure || metadata.hidden == Some(true) {
+            None
+        } else {
+            metadata.geometry
+        };
         Ok(SemanticNode {
             runtime_id: self.ids.allocate(),
             debug: DebugInfo {
                 atspi_role: metadata.role,
                 object_path: backend_locator.encode(),
                 interfaces,
+                geometry,
                 ..DebugInfo::default()
             },
             backend_locator,
@@ -1268,11 +1283,39 @@ const AX_ACTION_UNSUPPORTED: i32 = -25206;
 const AX_NOT_IMPLEMENTED: i32 = -25208;
 const AX_API_DISABLED: i32 = -25211;
 const AX_NO_VALUE: i32 = -25212;
+const AX_VALUE_POINT: u32 = 1;
+const AX_VALUE_SIZE: u32 = 2;
 const AX_VALUE_ERROR: u32 = 5;
 const CF_STRING_UTF8: u32 = 0x0800_0100;
 const CF_NUMBER_I64: i32 = 4;
 const PROC_PIDTBSDINFO: i32 = 3;
 const PROC_FLAG_INEXIT: u32 = 4;
+
+fn screen_geometry([x, y]: [f64; 2], [width, height]: [f64; 2]) -> Option<Geometry> {
+    if !(width > 0.0 && height > 0.0) {
+        return None;
+    }
+    let edges = [
+        x.floor(),
+        y.floor(),
+        (x + width).ceil(),
+        (y + height).ceil(),
+    ];
+    // Keep negative positions for secondary displays. Reject sentinel and
+    // implausible edges before integer layout arithmetic.
+    if !edges.iter().all(|edge| edge.abs() < 1_000_000.0) {
+        return None;
+    }
+    let [x, y, right, bottom] = edges.map(|edge| edge as i32);
+    let width = right.checked_sub(x)?;
+    let height = bottom.checked_sub(y)?;
+    (width > 0 && height > 0).then_some(Geometry {
+        x,
+        y,
+        width,
+        height,
+    })
+}
 
 fn check_ax(operation: &'static str, code: i32) -> Result<()> {
     match code {
@@ -1425,6 +1468,20 @@ impl CfObject {
 
     fn metadata_text(&self) -> Option<String> {
         self.as_string(MAX_METADATA_BYTES).ok()
+    }
+
+    fn ax_coordinate_pair(&self, value_type: u32) -> Option<[f64; 2]> {
+        // SAFETY: CF type is checked before reading the AXValue's layout tag.
+        if self.type_id() != unsafe { AXValueGetTypeID() }
+            || unsafe { AXValueGetType(self.0) } != value_type
+        {
+            return None;
+        }
+        let mut pair = [0.0_f64; 2];
+        // SAFETY: The only callers request CGPoint or CGSize. On supported
+        // macOS targets each is two consecutive, aligned 64-bit CGFloat values.
+        let copied = unsafe { AXValueGetValue(self.0, value_type, pair.as_mut_ptr().cast()) };
+        (copied != 0).then_some(pair)
     }
 
     fn optional_metadata_text(&self) -> Result<Option<String>> {
@@ -1706,7 +1763,30 @@ unsafe extern "C" {
 
 #[cfg(test)]
 mod tests {
-    use super::{CfObject, MacAxError, process_start, semantic_action_name};
+    use super::{
+        CfObject, Geometry, MacAxError, process_start, screen_geometry, semantic_action_name,
+    };
+
+    #[test]
+    fn ax_geometry_encloses_fractional_bounds_on_secondary_displays() {
+        assert_eq!(
+            screen_geometry([-20.25, -3.25], [40.0, 9.0]),
+            Some(Geometry {
+                x: -21,
+                y: -4,
+                width: 41,
+                height: 10
+            })
+        );
+    }
+
+    #[test]
+    fn ax_geometry_rejects_nonfinite_and_empty_bounds() {
+        assert_eq!(screen_geometry([f64::NAN, 0.0], [10.0, 10.0]), None);
+        assert_eq!(screen_geometry([0.0, 0.0], [f64::INFINITY, 10.0]), None);
+        assert_eq!(screen_geometry([0.0, 0.0], [0.0, 10.0]), None);
+        assert_eq!(screen_geometry([1_000_000.0, 0.0], [10.0, 10.0]), None);
+    }
 
     #[test]
     fn cf_text_round_trips_exact_unicode_and_empty_values() {

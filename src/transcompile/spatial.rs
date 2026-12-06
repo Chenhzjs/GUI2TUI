@@ -144,9 +144,8 @@ impl SpatialEvidence {
             && bounds.y != i32::MIN
             && bounds.x.abs_diff(0) < 1_000_000_000
             && bounds.y.abs_diff(0) < 1_000_000_000;
-        // The AT-SPI backend requests CoordType::Screen.  Keeping that fact in
-        // the sidecar makes comparisons explicit while still allowing other
-        // producers to override it through `with_space`.
+        // Native bounds producers supply global screen coordinates. Keep
+        // that coordinate space explicit when evaluating spatial evidence.
         Self {
             runtime_id,
             bounds: valid.then_some(bounds),
@@ -240,11 +239,18 @@ impl SpatialEvidenceIndex {
             if node.debug.geometry.is_some() {
                 metrics.cache_hits += 1;
             }
-            let evidence = SpatialEvidence::from_geometry(
+            let mut evidence = SpatialEvidence::from_geometry(
                 node.runtime_id,
                 node.debug.geometry.as_ref(),
                 generation,
             );
+            if node.debug.geometry.is_some() {
+                if node.backend_locator.as_windows_uia().is_some() {
+                    evidence.provenance = "uia-bounding-rectangle".into();
+                } else if node.backend_locator.as_macos_ax().is_some() {
+                    evidence.provenance = "ax-position-and-size".into();
+                }
+            }
             match evidence.trust {
                 GeometryTrust::Unavailable => metrics.geometry_failures += 1,
                 GeometryTrust::Inconsistent => metrics.geometry_rejected += 1,

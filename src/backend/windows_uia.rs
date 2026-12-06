@@ -15,7 +15,7 @@ use std::{
 use thiserror::Error;
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, E_NOTIMPL, E_POINTER, FILETIME, HANDLE, HWND, LPARAM},
+        Foundation::{CloseHandle, E_NOTIMPL, E_POINTER, FILETIME, HANDLE, HWND, LPARAM, RECT},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -41,7 +41,7 @@ use windows::{
 
 use super::{ApplicationRef, InspectOptions, external_text_limit};
 use crate::semantic::{
-    BackendLocator, DebugInfo, RuntimeIdAllocator, SemanticAction, SemanticCapability,
+    BackendLocator, DebugInfo, Geometry, RuntimeIdAllocator, SemanticAction, SemanticCapability,
     SemanticNode, SemanticRole, SemanticState, TextInputKind, TreeTruncation, WindowsUiaLocator,
 };
 
@@ -49,6 +49,8 @@ const MAX_RUNTIME_ID_LENGTH: usize = 128;
 const MAX_SCOPE_DEPTH: usize = 128;
 const MAX_MODAL_WINDOWS: i32 = 128;
 const MAX_METADATA_UNITS: usize = 16 * 1024;
+const MAX_GEOMETRY_CANDIDATES: usize = 320;
+const GEOMETRY_BUDGET: Duration = Duration::from_millis(500);
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Error)]
@@ -166,6 +168,7 @@ impl WindowsUiaBackend {
             if let Some(modal) = current.active_modal {
                 publish_active(&mut node, modal);
             }
+            reader.read_geometry(&mut node);
             Ok(node)
         })
     }
@@ -181,11 +184,12 @@ impl WindowsUiaBackend {
                 return native.inspect(locator, options);
             }
             let current = native.current_target(locator)?;
-            let mut node =
-                TreeReader::new(native, locator.into(), options).read(current.target, None, 0)?;
+            let mut reader = TreeReader::new(native, locator.into(), options);
+            let mut node = reader.read(current.target, None, 0)?;
             if let Some(modal) = current.active_modal {
                 publish_active(&mut node, modal);
             }
+            reader.read_geometry(&mut node);
             Ok(node)
         })
     }
@@ -479,7 +483,7 @@ impl NativeUia {
         let scope = self.scope(locator)?;
         let inside_modal = scope.modal && !self.same_element(&selected, &scope.root)?;
         let mut reader = TreeReader::new(self, window, options);
-        let node = if inside_modal {
+        let mut node = if inside_modal {
             let mut root = reader.describe(&selected, locator, None)?;
             root.actions.clear();
             root.capabilities.clear();
@@ -503,6 +507,7 @@ impl NativeUia {
             publish_active(&mut root, scope.modal);
             root
         };
+        reader.read_geometry(&mut node);
         let seen = reader.seen;
         self.live_window(locator)?;
         self.elements.retain(|token, entry| {
@@ -886,6 +891,28 @@ impl<'a> TreeReader<'a> {
         }
     }
 
+    /// Probe exact retained elements after reading the semantic tree. A
+    /// missing or slow optional rectangle must not truncate semantic nodes.
+    fn read_geometry(&self, root: &mut SemanticNode) {
+        let deadline = self.deadline.min(Instant::now() + GEOMETRY_BUDGET);
+        let mut candidates = Vec::new();
+        collect_geometry_candidates(root, 0, &mut candidates);
+        candidates.sort_by_key(|candidate| (candidate.priority, candidate.depth));
+        for candidate in candidates.into_iter().take(MAX_GEOMETRY_CANDIDATES) {
+            if Instant::now() >= deadline {
+                break;
+            }
+            let Some(entry) = self.native.elements.get(&candidate.element) else {
+                continue;
+            };
+            // SAFETY: This retained, exact UIA element belongs to the tree
+            // reader's apartment. UIA returns physical screen coordinates.
+            *candidate.geometry = unsafe { entry.element.object.CurrentBoundingRectangle() }
+                .ok()
+                .and_then(screen_geometry);
+        }
+    }
+
     fn read(
         &mut self,
         element: Element,
@@ -1131,6 +1158,79 @@ impl<'a> TreeReader<'a> {
     }
 }
 
+struct GeometryCandidate<'a> {
+    priority: u8,
+    depth: usize,
+    element: u64,
+    geometry: &'a mut Option<Geometry>,
+}
+
+fn collect_geometry_candidates<'a>(
+    node: &'a mut SemanticNode,
+    depth: usize,
+    candidates: &mut Vec<GeometryCandidate<'a>>,
+) {
+    if node.text_input_kind == Some(TextInputKind::Password) {
+        return;
+    }
+    // Showing is emitted only after UIA explicitly reports IsOffscreen=false.
+    if node
+        .states
+        .iter()
+        .any(|state| matches!(state, SemanticState::Other(value) if value == "showing"))
+        && let Some(locator) = node.backend_locator.as_windows_uia()
+    {
+        let priority = if node.states.contains(&SemanticState::Focused) {
+            Some(0)
+        } else if matches!(
+            node.role,
+            SemanticRole::Window
+                | SemanticRole::Dialog
+                | SemanticRole::Document
+                | SemanticRole::TextInput
+        ) {
+            Some(1)
+        } else if !node.actions.is_empty() || !node.capabilities.is_empty() {
+            Some(2)
+        } else if !node.children.is_empty() || node.name.is_some() || node.value.is_some() {
+            Some(3)
+        } else {
+            None
+        };
+        if let Some(priority) = priority {
+            candidates.push(GeometryCandidate {
+                priority,
+                depth,
+                element: locator.element,
+                geometry: &mut node.debug.geometry,
+            });
+        }
+    }
+    for child in &mut node.children {
+        collect_geometry_candidates(child, depth + 1, candidates);
+    }
+}
+
+fn screen_geometry(rect: RECT) -> Option<Geometry> {
+    // Reject sentinel and implausible edges before the layout performs
+    // arithmetic on coordinates, widths and areas. Monitors may lie left of
+    // or above the primary screen, so valid negative positions stay intact.
+    if [rect.left, rect.top, rect.right, rect.bottom]
+        .into_iter()
+        .any(|edge| edge.unsigned_abs() >= 1_000_000)
+    {
+        return None;
+    }
+    let width = rect.right.checked_sub(rect.left)?;
+    let height = rect.bottom.checked_sub(rect.top)?;
+    (width > 0 && height > 0).then_some(Geometry {
+        x: rect.left,
+        y: rect.top,
+        width,
+        height,
+    })
+}
+
 fn semantic_role(control: UIA_CONTROLTYPE_ID) -> SemanticRole {
     use SemanticRole::*;
     // Generated Win32 constants use the Windows SDK's casing.
@@ -1318,13 +1418,21 @@ fn element_patterns(
             match unsafe { expand.CurrentExpandCollapseState() } {
                 Ok(ExpandCollapseState_Collapsed) => {
                     evidence.states.push(SemanticState::Collapsed);
+                    evidence
+                        .states
+                        .push(SemanticState::Other("expandable".into()));
                     evidence.actions.push(PublicAction::Expand(expand));
                 }
                 Ok(ExpandCollapseState_Expanded) => {
                     evidence.states.push(SemanticState::Expanded);
+                    evidence
+                        .states
+                        .push(SemanticState::Other("expandable".into()));
                     evidence.actions.push(PublicAction::Collapse(expand));
                 }
                 Ok(ExpandCollapseState_PartiallyExpanded) => {
+                    // Both exact operations are available, but neither
+                    // complete UIA state may be inferred for default focus.
                     evidence.actions.push(PublicAction::Expand(expand.clone()));
                     evidence.actions.push(PublicAction::Collapse(expand));
                 }
@@ -1569,11 +1677,51 @@ impl Drop for ComApartment {
 
 #[cfg(test)]
 mod tests {
-    use super::{BSTR, WindowsUiaError, decode_text, invoke_name};
+    use super::{BSTR, Geometry, RECT, WindowsUiaError, decode_text, invoke_name, screen_geometry};
     use windows::Win32::UI::Accessibility::{
         UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId,
         UIA_EditControlTypeId,
     };
+
+    #[test]
+    fn screen_bounds_preserve_negative_multi_monitor_coordinates() {
+        let rect = RECT {
+            left: -800,
+            top: -400,
+            right: -100,
+            bottom: 200,
+        };
+        assert_eq!(
+            screen_geometry(rect),
+            Some(Geometry {
+                x: -800,
+                y: -400,
+                width: 700,
+                height: 600,
+            })
+        );
+    }
+
+    #[test]
+    fn screen_bounds_reject_empty_inverted_and_overflowing_rectangles() {
+        for (left, top, right, bottom) in [
+            (0, 0, 0, 0),
+            (100, 0, 10, 8),
+            (0, 100, 10, 8),
+            (i32::MIN, 0, i32::MAX, 10),
+            (i32::MAX - 10, 0, i32::MAX, 10),
+        ] {
+            assert_eq!(
+                screen_geometry(RECT {
+                    left,
+                    top,
+                    right,
+                    bottom
+                }),
+                None
+            );
+        }
+    }
 
     #[test]
     fn value_readback_preserves_exact_text_and_byte_limit() {
