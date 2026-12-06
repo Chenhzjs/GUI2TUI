@@ -117,6 +117,9 @@ pub fn canvas_stamp(scene: &TuiScene, evidence: &SpatialEvidenceIndex) -> u64 {
         element.id.get().hash(&mut hasher);
         std::mem::discriminant(&element.kind).hash(&mut hasher);
         element.sources.hash(&mut hasher);
+        element.label().hash(&mut hasher);
+        element.binding.is_some().hash(&mut hasher);
+        element.is_focusable().hash(&mut hasher);
     }
     evidence.generation.hash(&mut hasher);
     evidence.metrics.candidate_nodes.hash(&mut hasher);
@@ -231,7 +234,10 @@ pub fn compose(
     // Only when the backend reports `showing` at all is its absence evidence.
     let reports_showing = nodes.values().any(|node| has_state(node, "showing"));
     let off_screen = |id: RuntimeNodeId| {
+        // A backend may report screen extents without an explicit showing
+        // flag. Use trusted extents for layout when visibility is unknown.
         let not_showing = reports_showing
+            && evidence.trusted_bounds(id).is_none()
             && nodes
                 .get(&id)
                 .is_some_and(|node| !has_state(node, "showing"));
@@ -239,7 +245,10 @@ pub fn compose(
             || std::iter::once(id)
                 .chain(ancestors(id, &parents))
                 .filter_map(|id| nodes.get(&id))
-                .any(|node| has_state(node, "visible") && !has_state(node, "showing"))
+                .any(|node| {
+                    has_state(node, "hidden")
+                        || (has_state(node, "visible") && !has_state(node, "showing"))
+                })
     };
     for element in scene.elements.iter().filter(|e| presentable(&e.kind)) {
         if element
@@ -341,12 +350,15 @@ pub fn compose(
     let mut labels: HashMap<SceneElementId, String> = HashMap::new();
     let mut hidden_text: HashSet<SceneElementId> = HashSet::new();
     for text in &placed {
-        let Some(text_element) = scene.element(text.id) else {
+        let Some(text_element) = scene
+            .element(text.id)
+            .filter(|element| element.binding.is_none())
+        else {
             continue;
         };
         let words = match &text_element.kind {
             SceneElementKind::Text { text } | SceneElementKind::Status { text } => text,
-            SceneElementKind::Group { label } if text_element.binding.is_none() => label,
+            SceneElementKind::Group { label } => label,
             _ => continue,
         };
         let words = words
@@ -400,9 +412,8 @@ pub fn compose(
             }
         }
     }
-    // A focusable holding a more specific focusable with the same visible
-    // text (a list item around its link) shows only the inner control; the
-    // outer one stays reachable through the action finder.
+    // Overlapping decorative labels can repeat a control. A binding remains
+    // independently reachable even when its label and extent match another.
     let clean = |text: &str| {
         text.trim()
             .trim_start_matches(['•', '·', '-', '*', '◦'])
@@ -410,7 +421,10 @@ pub fn compose(
             .to_lowercase()
     };
     for outer in &placed {
-        let Some(outer_element) = scene.element(outer.id) else {
+        let Some(outer_element) = scene
+            .element(outer.id)
+            .filter(|element| element.binding.is_none())
+        else {
             continue;
         };
         let outer_label = clean(outer_element.label());
@@ -419,12 +433,11 @@ pub fn compose(
                 && outer.rect.area() >= inner.rect.area()
                 && outer.rect.contains_center(inner.rect)
                 && scene.element(inner.id).is_some_and(|element| {
-                    (element.is_focusable() || !outer_element.is_focusable())
-                        && clean(
-                            labels
-                                .get(&inner.id)
-                                .map_or(element.label(), String::as_str),
-                        ) == outer_label
+                    clean(
+                        labels
+                            .get(&inner.id)
+                            .map_or(element.label(), String::as_str),
+                    ) == outer_label
                 })
                 && !hidden_text.contains(&inner.id)
         });
@@ -453,6 +466,20 @@ pub fn compose(
     if placed.len() < MIN_PLACED {
         return None;
     }
+    // A bound document still needs a semantic-order anchor if its geometric
+    // contents were collapsed when assembling the canvas.
+    content_frames.retain(|(id, rect)| {
+        if scene
+            .element(*id)
+            .is_some_and(|element| element.binding.is_some())
+            && !placed.iter().any(|item| rect.contains_center(item.rect))
+        {
+            unplaced.push(*id);
+            false
+        } else {
+            true
+        }
+    });
 
     let containers: Containers = placed
         .iter()
@@ -482,14 +509,13 @@ pub fn compose(
                 .collect()
         })
         .collect();
-    // Non-focusable frames (window captions, group labels) name blocks rather
-    // than occupying a line; focusable frames (a list's choice owner) stay
-    // directly in front of the content they own.
+    // Unbound frames name blocks. A bound frame remains a row in front of
+    // its contents, regardless of how its display kind handles focus.
     let mut frame_titles: Vec<(Rect, String)> = Vec::new();
     for (frame, rect) in frames {
         if !scene
             .element(frame)
-            .is_some_and(|element| element.is_focusable())
+            .is_some_and(|element| element.binding.is_some())
         {
             // Only an accessible name titles a block, never a role fallback.
             let named = scene
@@ -730,7 +756,8 @@ pub fn compose(
                 matches!(
                     element.kind,
                     SceneElementKind::Text { .. } | SceneElementKind::Group { .. }
-                ) && element.label().trim() == title.as_str()
+                ) && element.binding.is_none()
+                    && element.label().trim() == title.as_str()
             })
         {
             block.lines.remove(0);
@@ -1204,6 +1231,12 @@ fn block_title(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        runtime::ApplicationGenerationId,
+        semantic::{BackendLocator, DebugInfo, Geometry, SemanticAction},
+        transcompile::{PresentationStrategy, SceneBinding, SceneElement, SpatialProbeBudget},
+        tui::action::{InteractionCapability, UiIntent},
+    };
 
     fn item(id: u64, pane: u64, x: i32, y: i32, w: i32, h: i32) -> Item {
         Item {
@@ -1216,6 +1249,173 @@ mod tests {
                 y1: y + h,
             },
             tall: h > 120,
+        }
+    }
+
+    fn geometry_node(id: u64, role: SemanticRole, name: &str, geometry: Geometry) -> SemanticNode {
+        SemanticNode {
+            runtime_id: RuntimeNodeId::new(id),
+            backend_locator: BackendLocator::new(":1.2", format!("/{id}")),
+            index_in_parent: None,
+            role,
+            name: Some(name.into()),
+            description: None,
+            value: None,
+            text_input_kind: None,
+            states: vec![SemanticState::Enabled],
+            actions: Vec::new(),
+            capabilities: Vec::new(),
+            children: Vec::new(),
+            truncations: Vec::new(),
+            debug: DebugInfo {
+                geometry: Some(geometry),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn scene_element(
+        node: &SemanticNode,
+        kind: SceneElementKind,
+        operation: Option<(InteractionCapability, UiIntent)>,
+    ) -> SceneElement {
+        SceneElement {
+            id: SceneElementId::new(node.runtime_id.get()),
+            kind,
+            sources: vec![node.runtime_id],
+            binding: operation.map(|(capability, default_intent)| SceneBinding {
+                runtime_id: node.runtime_id,
+                backend_locator: node.backend_locator.clone(),
+                semantic_role: node.role.clone(),
+                actions: node.actions.clone(),
+                capability,
+                default_intent,
+            }),
+            strategy: PresentationStrategy::DirectWidget,
+        }
+    }
+
+    #[test]
+    fn overlapping_same_label_controls_keep_their_independent_operations() {
+        let geometry = |x, y, width, height| Geometry {
+            x,
+            y,
+            width,
+            height,
+        };
+        for owner_height in [24, 120] {
+            let mut root =
+                geometry_node(1, SemanticRole::Window, "Fixture", geometry(0, 0, 600, 400));
+            let mut owner = geometry_node(
+                2,
+                SemanticRole::Container,
+                "Open entry",
+                geometry(10, 10, 180, owner_height),
+            );
+            let mut disclosure = geometry_node(
+                3,
+                SemanticRole::Button,
+                "Open entry",
+                geometry(10, 10, 180, 24),
+            );
+            let caption = geometry_node(
+                4,
+                SemanticRole::Text,
+                "Open entry",
+                geometry(10, 10, 180, 24),
+            );
+            let other = geometry_node(5, SemanticRole::Text, "Other", geometry(250, 170, 100, 24));
+            let footer = geometry_node(6, SemanticRole::Text, "Status", geometry(10, 350, 160, 24));
+            for (node, name) in [(&mut owner, "Press"), (&mut disclosure, "Expand")] {
+                node.actions.push(SemanticAction {
+                    index: 0,
+                    name: name.into(),
+                    description: None,
+                    keybinding: None,
+                });
+            }
+            let owner_element = scene_element(
+                &owner,
+                SceneElementKind::Button {
+                    label: "Open entry".into(),
+                },
+                Some((InteractionCapability::Activate, UiIntent::Activate)),
+            );
+            let disclosure_element = scene_element(
+                &disclosure,
+                SceneElementKind::Disclosure {
+                    label: "Open entry".into(),
+                    expanded: false,
+                },
+                Some((InteractionCapability::Expand, UiIntent::Expand)),
+            );
+            let caption_element = scene_element(
+                &caption,
+                SceneElementKind::Text {
+                    text: "Open entry".into(),
+                },
+                None,
+            );
+            let caption_id = caption_element.id;
+            let footer_element = scene_element(
+                &footer,
+                SceneElementKind::Text {
+                    text: "Status".into(),
+                },
+                None,
+            );
+            let other_element = scene_element(
+                &other,
+                SceneElementKind::Text {
+                    text: "Other".into(),
+                },
+                None,
+            );
+            owner.children = vec![disclosure, caption];
+            root.children = vec![owner, other, footer];
+            let evidence = SpatialEvidenceIndex::from_tree(
+                &root,
+                ApplicationGenerationId(1),
+                SpatialProbeBudget::default(),
+            );
+            let scene = TuiScene::new(
+                "Fixture".into(),
+                &root,
+                vec![
+                    owner_element,
+                    disclosure_element,
+                    caption_element,
+                    other_element,
+                    footer_element,
+                ],
+            );
+            let canvas = compose(&scene, &root, &evidence).unwrap();
+            let operations: Vec<_> = canvas
+                .order
+                .iter()
+                .map(|id| {
+                    let binding = scene.element(*id).unwrap().binding.as_ref().unwrap();
+                    (
+                        binding.runtime_id.get(),
+                        binding.default_intent,
+                        binding.actions[0].name.as_str(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                operations,
+                [
+                    (2, UiIntent::Activate, "Press"),
+                    (3, UiIntent::Expand, "Expand")
+                ]
+            );
+            assert!(
+                !canvas
+                    .blocks
+                    .iter()
+                    .flat_map(|block| block.lines.iter().flatten())
+                    .any(|id| *id == caption_id)
+            );
         }
     }
 

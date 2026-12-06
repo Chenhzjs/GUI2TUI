@@ -122,6 +122,10 @@ renders a geometric canvas (`src/tui/canvas.rs`,
 `src/tui/renderer/canvas_view.rs`) instead of region panes. It is a
 presentation-only arrangement of the same scene elements and bindings:
 
+- **Native bounds.** Linux uses AT-SPI component extents, Windows uses UI
+  Automation bounding rectangles, and macOS uses AX position and size. The
+  renderer compares bounds within the same desktop. Missing or invalid bounds
+  never create or remove an action.
 - **Binarized topology.** The screen extents of scene elements are projected
   onto each axis as an occupied/empty profile and recursively split along
   empty gutters (XY-cut). Semantic containers that hold some, but not all,
@@ -139,11 +143,12 @@ presentation-only arrangement of the same scene elements and bindings:
 - **Hide within the region.** A column or row that cannot fit folds into a
   one-line `▸ Title · n` summary inside its parent. The focused block always
   stays expanded, so Tab, F6 or a click opens a folded block again.
-- **Honest visibility.** Elements whose node (or an ancestor) is not
-  `showing` are not placed; a document behind controls (a web page) is read
-  in its largest block; text lying on a control does not repeat it, and a
-  control with no accessible name borrows the visible text it sits on as a
-  display label only.
+- **Honest visibility.** Explicitly hidden elements and offscreen subtrees
+  stay out of the canvas. Trusted bounds can place an element whose backend
+  does not publish a showing flag. Overlapping labels can be suppressed, but
+  independently bound actions stay reachable even when they share a label.
+  A control with no accessible name can borrow nearby visible text for its
+  display label.
 
 Controls share one terminal vocabulary: `[ Button ]`, `[x] Checkbox`,
 `[●] Toggle`, `Label ▕value▏`, `[Choice ▾]`, `Label ◂ value ▸`,
