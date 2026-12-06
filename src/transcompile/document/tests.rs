@@ -1581,6 +1581,7 @@ fn named_input_action_contract_is_shared_without_inventing_submission() {
                     spatial: None,
                     active_region: None,
                     inline_content: None,
+                    canvas: None,
                 },
             );
         })

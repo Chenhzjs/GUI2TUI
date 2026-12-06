@@ -1,3 +1,5 @@
+mod canvas_view;
+
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -41,6 +43,8 @@ pub struct RenderContext<'a> {
     pub spatial: Option<&'a TuiLayoutPlan>,
     pub active_region: Option<SpatialRegionId>,
     pub inline_content: Option<InlineContentRender>,
+    /// Geometric scene canvas; when present it replaces region panes.
+    pub canvas: Option<&'a super::canvas::SceneCanvas>,
 }
 
 #[derive(Clone, Debug)]
@@ -224,6 +228,8 @@ pub fn render_in_area(
         } else {
             "? Help · F3 Actions · external editor not configured · Tab Control"
         }
+    } else if context.canvas.is_some() {
+        "Tab/←↑↓→ Move · Enter Use · Space Toggle · F6 Pane · F3 Find action · F1 Help"
     } else if navigator
         .as_ref()
         .is_some_and(RegionNavigator::has_subregions)
@@ -270,11 +276,20 @@ pub fn render_in_area(
         Rect::new(area.x, area.y, area.width, u16::from(area.height > 0)),
     );
     let mut output = RenderOutput::default();
+    let mut edited_inline = false;
     // The local editor owns one input surface. Background controls continue
     // to show the authoritative GUI value, not a second copy of the buffer.
-    let edit_session = context.edit_session.take();
+    // The canvas draws that single surface in place of its own field.
+    let edit_session = if context.canvas.is_some() && context.application_available {
+        None
+    } else {
+        context.edit_session.take()
+    };
     if context.application_available {
-        if let Some(plan) = context.spatial {
+        if let Some(canvas) = context.canvas {
+            edited_inline =
+                canvas_view::render_canvas(frame, content_area, &context, canvas, &mut output);
+        } else if let Some(plan) = context.spatial {
             render_spatial(
                 frame,
                 content_area,
@@ -292,7 +307,9 @@ pub fn render_in_area(
             content_area,
         );
     }
-    context.edit_session = edit_session;
+    if edit_session.is_some() {
+        context.edit_session = edit_session;
+    }
     if let Some(palette) = context.palette {
         // The background remains visible, but is not an interactive surface.
         output.hit_regions.clear();
@@ -307,7 +324,7 @@ pub fn render_in_area(
     }
     // A public text target need not have a visible scene element. The input
     // surface belongs to the edit session, not to the region projection.
-    if let Some(session) = context.edit_session {
+    if let Some(session) = context.edit_session.filter(|_| !edited_inline) {
         output.hit_regions.clear();
         let area = Rect::new(
             content_area.x,
@@ -2475,6 +2492,7 @@ mod tests {
                         spatial: None,
                         active_region: None,
                         inline_content: None,
+                        canvas: None,
                     },
                 );
             })
@@ -2523,6 +2541,7 @@ mod tests {
                             spatial: None,
                             active_region: None,
                             inline_content: None,
+                            canvas: None,
                         },
                     );
                 })
@@ -2567,6 +2586,7 @@ mod tests {
                         spatial: None,
                         active_region: None,
                         inline_content: None,
+                        canvas: None,
                     },
                     &region,
                     &mut Vec::new(),
@@ -2700,6 +2720,7 @@ mod tests {
                         spatial: Some(plan),
                         active_region: Some(SpatialRegionId(0)),
                         inline_content: Some(inline.clone()),
+                        canvas: None,
                     },
                 );
             })
@@ -2790,6 +2811,7 @@ mod tests {
                                 spatial: Some(&plan),
                                 active_region: Some(active),
                                 inline_content: Some(inline.clone()),
+                                canvas: None,
                             },
                             &plan,
                             &plan.root,
@@ -3108,6 +3130,7 @@ mod tests {
                         spatial: Some(&plan),
                         active_region: None,
                         inline_content: None,
+                        canvas: None,
                     },
                     &plan,
                     &plan.root,
@@ -3157,6 +3180,7 @@ mod tests {
                         spatial: Some(&plan),
                         active_region: None,
                         inline_content: None,
+                        canvas: None,
                     },
                 );
             })
@@ -3229,6 +3253,7 @@ mod tests {
             spatial: None,
             active_region: None,
             inline_content: None,
+            canvas: None,
         };
         let mut terminal = Terminal::new(TestBackend::new(80, 1)).unwrap();
         let mut hits = vec![];
@@ -3332,6 +3357,7 @@ mod tests {
                         spatial: Some(&plan),
                         active_region: None,
                         inline_content: None,
+                        canvas: None,
                     },
                     &plan,
                     &plan.root,

@@ -1,6 +1,7 @@
 pub mod action;
 pub mod actuation;
 pub mod app;
+pub mod canvas;
 pub mod changes;
 pub mod choice_overlay;
 pub mod content_view;

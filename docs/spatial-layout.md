@@ -115,6 +115,49 @@ and keeps Reader/Outline/Search as a separate full-content task. Graphical
 content is never fabricated; fidelity-required regions expose a placeholder and
 existing modality operations.
 
+## Geometric scene canvas
+
+When trusted Accessibility geometry covers the scene, the human terminal
+renders a geometric canvas (`src/tui/canvas.rs`,
+`src/tui/renderer/canvas_view.rs`) instead of region panes. It is a
+presentation-only arrangement of the same scene elements and bindings:
+
+- **Binarized topology.** The screen extents of scene elements are projected
+  onto each axis as an occupied/empty profile and recursively split along
+  empty gutters (XY-cut). Semantic containers that hold some, but not all,
+  elements of a group occupy the profile too, so a cut never separates a
+  container's children. The result is the GUI's own rows and columns
+  (header, side panes, content, composer row, status).
+- **Lines stay together.** Elements sharing a visual band form one terminal
+  line in GUI x order, so a button stays beside the input it acts on. Wide
+  GUI gaps keep leading, centred and trailing clusters apart; inputs stretch
+  into spare cells and shrink (to a usable minimum) before a line wraps.
+- **Terminal-sized, not pixel-scaled.** Widths and heights come from the
+  terminal payload of each block (cell widths, line counts). Payload blocks
+  (documents, tall content) keep the larger share of width; long lists get
+  spare rows. Nothing is scaled from GUI pixels.
+- **Hide within the region.** A column or row that cannot fit folds into a
+  one-line `▸ Title · n` summary inside its parent. The focused block always
+  stays expanded, so Tab, F6 or a click opens a folded block again.
+- **Honest visibility.** Elements whose node (or an ancestor) is not
+  `showing` are not placed; a document behind controls (a web page) is read
+  in its largest block; text lying on a control does not repeat it, and a
+  control with no accessible name borrows the visible text it sits on as a
+  display label only.
+
+Controls share one terminal vocabulary: `[ Button ]`, `[x] Checkbox`,
+`[●] Toggle`, `Label ▕value▏`, `[Choice ▾]`, `Label ◂ value ▸`,
+`● / ○ item`, `▸ / ▾ disclosure`, `▤ document`. Enter uses the focused control
+(activate, toggle, choose, edit, read); Tab follows visual reading order;
+arrow keys move to the nearest rendered control in that direction; F6 jumps
+between blocks. Text inputs edit in place. Qualified complete multi-line text
+(a chat composer) is edited in place and written through the same verified
+`ReplaceComplexText` path and readback as an external editor.
+
+Without enough trusted geometry the canvas is not used and the region
+renderer below applies unchanged. `GUI2TUI_CANVAS_DEBUG=1` prints the
+composed blocks to stderr.
+
 ## Diagnostics
 
 ```text

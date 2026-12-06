@@ -103,6 +103,9 @@ pub struct TuiApplication {
     spatial_layout: bool,
     layout_analysis: Option<LayoutAnalysis>,
     spatial_evidence: Option<SpatialEvidenceIndex>,
+    /// Presentation-only geometric arrangement of the current scene.
+    canvas: Option<super::canvas::SceneCanvas>,
+    canvas_stamp: Option<u64>,
     active_region: Option<SpatialRegionId>,
     inline_materialized_extent: usize,
     scene: TuiScene,
@@ -1176,6 +1179,8 @@ impl TuiApplication {
             spatial_layout,
             layout_analysis,
             spatial_evidence,
+            canvas: None,
+            canvas_stamp: None,
             active_region,
             inline_materialized_extent,
             scene,
@@ -1299,6 +1304,59 @@ impl TuiApplication {
         }
     }
 
+    /// Tab order on the canvas follows visual reading order across blocks.
+    fn cycle_canvas_focus(&mut self, reverse: bool) {
+        let Some(order) = self.canvas_order().filter(|order| !order.is_empty()) else {
+            return;
+        };
+        let current = self
+            .focus
+            .current()
+            .and_then(|id| order.iter().position(|candidate| *candidate == id));
+        let next = match (current, reverse) {
+            (Some(0), true) | (None, true) => order.len() - 1,
+            (Some(index), true) => index - 1,
+            (Some(index), false) => (index + 1) % order.len(),
+            (None, false) => 0,
+        };
+        self.focus.set(&self.scene, order[next]);
+    }
+
+    /// F6 moves to the first control of the next canvas block.
+    fn cycle_canvas_block(&mut self, reverse: bool) {
+        let Some(canvas) = self.canvas.as_ref() else {
+            return;
+        };
+        let entries = canvas.block_entries(&self.scene);
+        if entries.is_empty() {
+            return;
+        }
+        let current = self
+            .focus
+            .current()
+            .and_then(|id| canvas.block_of(id))
+            .and_then(|block| entries.iter().position(|(index, _)| *index == block));
+        let next = match (current, reverse) {
+            (Some(0), true) | (None, true) => entries.len() - 1,
+            (Some(index), true) => index - 1,
+            (Some(index), false) => (index + 1) % entries.len(),
+            (None, false) => 0,
+        };
+        let target = entries[next].1;
+        self.focus.set(&self.scene, target);
+    }
+
+    /// Arrow keys move focus to the nearest rendered control on screen.
+    fn move_canvas_focus(&mut self, direction: super::hit_test::Direction) -> bool {
+        let Some(current) = self.focus.current() else {
+            return false;
+        };
+        match self.hit_map.neighbor(current, direction) {
+            Some(target) => self.focus.set(&self.scene, target),
+            None => false,
+        }
+    }
+
     fn focus_within_active_region(&mut self, reverse: bool) -> bool {
         let Some(active) = self.active_region else {
             return false;
@@ -1342,7 +1400,25 @@ impl TuiApplication {
         self.focus.set(&self.scene, ids[next])
     }
 
+    /// The content root of the first document the canvas hosts.
+    fn canvas_document_root(&self) -> Option<RuntimeNodeId> {
+        let canvas = self.canvas.as_ref()?;
+        canvas
+            .blocks
+            .iter()
+            .flat_map(|block| block.lines.iter().flatten())
+            .filter_map(|id| self.scene.element(*id))
+            .filter(|element| matches!(element.kind, SceneElementKind::DocumentSummary { .. }))
+            .flat_map(|element| element.sources.iter().copied())
+            .find(|source| self.content.model(*source).is_some())
+    }
+
     fn inline_content(&self, layout: &LayoutAnalysis) -> Option<InlineContentRender> {
+        if let Some(root) = self.canvas_document_root()
+            && let Some(inline) = self.inline_content_for_root(root)
+        {
+            return Some(inline);
+        }
         let primary =
             layout.plan.regions.iter().find(|region| {
                 region.kind == crate::transcompile::SpatialRegionKind::PrimaryContent
@@ -1369,7 +1445,11 @@ impl TuiApplication {
             .source_nodes
             .iter()
             .find_map(|id| self.content.model(*id).map(|_| *id));
-        if let Some(root) = root {
+        root.and_then(|root| self.inline_content_for_root(root))
+    }
+
+    fn inline_content_for_root(&self, root: RuntimeNodeId) -> Option<InlineContentRender> {
+        {
             let model = self.content.model(root)?;
             let (preview_order, excerpt) = surface_preview_order(model, &self.cache);
             let mut lines = vec![if excerpt {
@@ -1446,7 +1526,7 @@ impl TuiApplication {
                 lines.push("[semantic content exposed; no realized blocks]".into());
             }
             let lines = compress_degradation_lines(lines);
-            return Some(InlineContentRender {
+            Some(InlineContentRender {
                 root: Some(root),
                 title: model
                     .metadata
@@ -1456,9 +1536,8 @@ impl TuiApplication {
                 lines,
                 scroll_offset: self.inline_scroll_offset(),
                 partial: model.completeness != ContentCompleteness::Complete,
-            });
+            })
         }
-        None
     }
 
     pub fn configure_decision_annotations(
@@ -1593,7 +1672,37 @@ impl TuiApplication {
         );
     }
 
+    /// Recompose the geometric canvas only when the scene or the geometric
+    /// evidence changed. Composition is presentation-only.
+    fn refresh_canvas(&mut self) {
+        let Some(evidence) = self
+            .spatial_evidence
+            .as_ref()
+            .filter(|_| self.spatial_layout)
+        else {
+            self.canvas = None;
+            self.canvas_stamp = None;
+            return;
+        };
+        let stamp = super::canvas::canvas_stamp(&self.scene, evidence);
+        if self.canvas_stamp == Some(stamp) {
+            return;
+        }
+        self.canvas_stamp = Some(stamp);
+        self.canvas = self
+            .cache
+            .materialize_tree()
+            .ok()
+            .and_then(|tree| super::canvas::compose(&self.scene, &tree, evidence));
+    }
+
+    /// Focusable elements in canvas reading order, if a canvas is shown.
+    fn canvas_order(&self) -> Option<Vec<SceneElementId>> {
+        self.canvas.as_ref().map(|canvas| canvas.order.clone())
+    }
+
     fn render_current_frame(&mut self, frame: &mut Frame<'_>) {
+        self.refresh_canvas();
         if self.changes.visible {
             self.hit_map = HitMap::default();
             self.changes.render(frame);
@@ -1663,12 +1772,14 @@ impl TuiApplication {
             && self.choice_overlay.is_none()
             && self.content_view.is_none()
             && self.edit_session.is_none();
-        let context_height =
-            if main_controls && self.scene.elements.iter().any(|e| e.is_focusable()) {
-                (content_area.height / 3).min(10)
-            } else {
-                0
-            };
+        let context_height = if main_controls
+            && self.canvas.is_none()
+            && self.scene.elements.iter().any(|e| e.is_focusable())
+        {
+            (content_area.height / 3).min(10)
+        } else {
+            0
+        };
         let workspace = ratatui::layout::Rect {
             height: content_area.height - context_height,
             ..content_area
@@ -1864,6 +1975,7 @@ impl TuiApplication {
                 spatial: self.layout_analysis.as_ref().map(|analysis| &analysis.plan),
                 active_region: self.active_region,
                 inline_content,
+                canvas: self.canvas.as_ref(),
             },
         );
         if let Some(inline) = &rendered.inline_viewport {
@@ -1935,10 +2047,20 @@ impl TuiApplication {
         }
         match intent {
             UiIntent::Quit => return true,
+            UiIntent::RegionNext if self.canvas.is_some() => self.cycle_canvas_block(false),
+            UiIntent::RegionPrevious if self.canvas.is_some() => self.cycle_canvas_block(true),
             UiIntent::RegionNext => self.cycle_region(false),
             UiIntent::RegionPrevious => self.cycle_region(true),
             UiIntent::SubregionNext => self.cycle_subregion(false),
             UiIntent::SubregionPrevious => self.cycle_subregion(true),
+            UiIntent::FocusNext if self.canvas.is_some() => {
+                self.cycle_canvas_focus(false);
+                self.ensure_focused_relations().await;
+            }
+            UiIntent::FocusPrevious if self.canvas.is_some() => {
+                self.cycle_canvas_focus(true);
+                self.ensure_focused_relations().await;
+            }
             UiIntent::FocusNext => {
                 if !self.focus_within_active_region(false) {
                     self.focus.next(&self.scene);
@@ -2632,6 +2754,30 @@ impl TuiApplication {
             }
             _ => None,
         };
+        if focused_value_intent.is_none() && self.canvas.is_some() {
+            use super::hit_test::Direction;
+            let focused_document = self
+                .focus
+                .current()
+                .and_then(|id| self.scene.element(id))
+                .is_some_and(|element| {
+                    matches!(element.kind, SceneElementKind::DocumentSummary { .. })
+                });
+            let direction = match key.code {
+                crossterm::event::KeyCode::Left => Some(Direction::Left),
+                crossterm::event::KeyCode::Right => Some(Direction::Right),
+                crossterm::event::KeyCode::Up if !focused_document => Some(Direction::Up),
+                crossterm::event::KeyCode::Down if !focused_document => Some(Direction::Down),
+                _ => None,
+            };
+            if let Some(direction) = direction
+                && key.modifiers.is_empty()
+                && self.move_canvas_focus(direction)
+            {
+                self.ensure_focused_relations().await;
+                return false;
+            }
+        }
         if let Some(mut intent) = focused_value_intent.or_else(|| key_to_intent(key)) {
             if intent == UiIntent::Activate
                 && self
@@ -4063,6 +4209,20 @@ impl TuiApplication {
             return;
         }
         if element.capability() != InteractionCapability::EditText {
+            // Qualified complete multi-line text (a composer) is edited in
+            // place and written through the verified complete-text path.
+            if matches!(element.kind, SceneElementKind::Field { .. })
+                && let Some(binding) = element.binding.as_ref()
+                && self.cache.node(binding.runtime_id).is_some_and(|node| {
+                    node.capabilities
+                        .contains(&SemanticCapability::EditComplexText)
+                })
+            {
+                let label = element_label(element).to_owned();
+                let (target, locator) = (binding.runtime_id, binding.backend_locator.clone());
+                self.begin_complete_text_edit(target, locator, label).await;
+                return;
+            }
             self.status = format!("Text input \"{}\" is read-only", element_label(element));
             return;
         }
@@ -4116,6 +4276,113 @@ impl TuiApplication {
                 );
             }
             Err(error) => self.status = format!("Cannot edit \"{label}\": {error}"),
+        }
+    }
+
+    async fn begin_complete_text_edit(
+        &mut self,
+        target: RuntimeNodeId,
+        locator: BackendLocator,
+        label: String,
+    ) {
+        if !self.scopes.allows_node(target)
+            || crate::transcompile::document::secret_source(&self.cache, target)
+        {
+            self.status = format!("Cannot edit \"{label}\" in the current scope");
+            return;
+        }
+        match self.backend.read_complete_multiline_text(&locator).await {
+            Ok(text) => {
+                let mut session = EditSession::new(target, locator, text, self.cache.generation());
+                session.complete_text = true;
+                self.edit_session = Some(session);
+                self.status =
+                    format!("Editing \"{label}\" — Enter/Ctrl+S Apply | Esc Cancel | ←/→ Move");
+            }
+            Err(error) => {
+                self.status = format!("Cannot read complete text of \"{label}\": {error}")
+            }
+        }
+    }
+
+    /// Commit an inline complete-text session. Mirrors the external editor:
+    /// fresh scope/capability check, conflict detection against a fresh read,
+    /// resolved `ReplaceComplexText`, and authoritative readback.
+    async fn commit_complete_text(&mut self) {
+        let Some(session) = self.edit_session.as_ref() else {
+            return;
+        };
+        let (target, locator) = (session.target, session.backend_locator.clone());
+        let original = session.original_value.clone();
+        let text = session.buffer.text().to_owned();
+        let qualified = self.cache.node(target).is_some_and(|node| {
+            node.backend_locator == locator
+                && node
+                    .capabilities
+                    .contains(&SemanticCapability::EditComplexText)
+        }) && self.scopes.allows_node(target);
+        if !qualified {
+            self.status = "Edited text target became stale; GUI was not mutated".to_owned();
+            return;
+        }
+        match self.backend.read_complete_multiline_text(&locator).await {
+            Ok(current) if current == original => {}
+            Ok(_) => {
+                self.status =
+                    "Text changed in the application meanwhile; GUI was not overwritten (Esc, then retry)"
+                        .to_owned();
+                return;
+            }
+            Err(_) => {
+                self.status =
+                    "Text target is unavailable or unverified; GUI was not mutated".into();
+                return;
+            }
+        }
+        let operation = SemanticOperation::ReplaceComplexText {
+            target,
+            expected: original,
+            text,
+        };
+        let operation = match resolve_cached_node_operation(&self.cache, operation) {
+            Ok(operation) => operation,
+            Err(error) => {
+                self.status = format!("Text write unavailable: {error}");
+                return;
+            }
+        };
+        let BackendOperation::SetComplexTextContents {
+            locator,
+            expected,
+            text,
+        } = operation
+        else {
+            self.status = "Text write did not resolve to a complete-text operation".into();
+            return;
+        };
+        match self
+            .backend
+            .replace_complete_multiline_text(&locator, &expected, &text)
+            .await
+        {
+            Ok(mutation) if mutation.resulting == mutation.requested => {
+                self.edit_session = None;
+                self.changes.receipts = vec![format!(
+                    "{} · {} · edit text",
+                    Self::field_text_receipt(&mutation.resulting),
+                    self.receipt_target(target)
+                )];
+                self.full_reload(Some(format!(
+                    "Text update confirmed by readback — chars={}",
+                    mutation.resulting.chars().count()
+                )))
+                .await;
+            }
+            Ok(_) => {
+                self.status =
+                    "Application accepted the write but readback differs; edit kept open".into()
+            }
+            Err(error) => self.status = format!("Text write rejected: {error}"),
         }
     }
 
@@ -4631,6 +4898,14 @@ impl TuiApplication {
             .is_some_and(|session| session.value_parameter)
         {
             self.commit_value_parameter().await;
+            return;
+        }
+        if self
+            .edit_session
+            .as_ref()
+            .is_some_and(|session| session.complete_text)
+        {
+            self.commit_complete_text().await;
             return;
         }
         let Some(session) = self.edit_session.as_ref() else {

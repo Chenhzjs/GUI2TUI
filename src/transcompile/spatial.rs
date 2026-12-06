@@ -179,8 +179,10 @@ pub struct SpatialProbeBudget {
 
 impl Default for SpatialProbeBudget {
     fn default() -> Self {
+        // Leaf controls are probed too so the terminal canvas can place each
+        // control next to its GUI neighbours. The bound stays fixed.
         Self {
-            max_candidates: 128,
+            max_candidates: 320,
         }
     }
 }
@@ -221,6 +223,8 @@ impl SpatialEvidenceIndex {
             .filter(|(node, depth)| {
                 is_candidate(node)
                     || is_high_value_spatial_anchor(node)
+                    || is_spatial_anchor(node)
+                    || is_visible_text_leaf(node)
                     || (*depth <= 2 && is_spatial_anchor(node))
             })
             .collect();
@@ -274,6 +278,8 @@ impl SpatialEvidenceIndex {
             .filter(|(node, depth)| {
                 is_candidate(node)
                     || is_high_value_spatial_anchor(node)
+                    || is_spatial_anchor(node)
+                    || is_visible_text_leaf(node)
                     || (*depth <= 2 && is_spatial_anchor(node))
             })
             .collect();
@@ -4110,6 +4116,27 @@ fn is_spatial_anchor(node: &SemanticNode) -> bool {
             .iter()
             .any(|state| matches!(state, SemanticState::Focused | SemanticState::Selected))
 }
+/// Named, childless text such as a pane caption. Lowest probe priority.
+fn is_visible_text_leaf(node: &SemanticNode) -> bool {
+    node.children.is_empty()
+        && matches!(
+            node.role,
+            SemanticRole::Label
+                | SemanticRole::Text
+                | SemanticRole::Heading
+                | SemanticRole::Paragraph
+                | SemanticRole::Link
+                | SemanticRole::ListItem
+                | SemanticRole::TreeItem
+                | SemanticRole::Cell
+                | SemanticRole::Tab
+                | SemanticRole::MenuItem
+        )
+        && node
+            .name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty())
+}
 fn is_high_value_spatial_anchor(node: &SemanticNode) -> bool {
     is_presentable_single_line_input(node)
         || node
@@ -4132,6 +4159,11 @@ fn candidate_priority(node: &SemanticNode, depth: usize) -> (usize, usize, usize
         .any(|state| matches!(state, SemanticState::Focused | SemanticState::Selected))
         as usize;
     let editable = is_presentable_single_line_input(node) as usize;
+    let role = if role == 0 && is_spatial_anchor(node) {
+        1
+    } else {
+        role
+    };
     let shallow = usize::MAX.saturating_sub(depth);
     (
         current,

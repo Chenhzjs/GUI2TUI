@@ -108,6 +108,9 @@ pub struct EditSession {
     /// EditableText delivery path.
     pub value_parameter: bool,
     pub range_parameter: bool,
+    /// The buffer replaces the target's complete qualified multi-line text
+    /// (the same verified path an external editor uses).
+    pub complete_text: bool,
     pub target: RuntimeNodeId,
     /// Locator of the semantic control selected in the TUI.
     pub backend_locator: BackendLocator,
@@ -146,6 +149,7 @@ impl EditSession {
         Self {
             value_parameter: false,
             range_parameter: false,
+            complete_text: false,
             target,
             backend_locator,
             readback_locator,

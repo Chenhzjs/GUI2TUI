@@ -570,7 +570,8 @@ impl Changes {
         let height = if self.inline_lines().is_empty() || area.height < 6 {
             0
         } else {
-            (self.inline_lines().len().saturating_add(2).min(6) as u16)
+            // One titled rule plus at most three feedback lines.
+            (self.inline_lines().len().saturating_add(1).min(4) as u16)
                 .min((area.height / 3).max(3))
         };
         ratatui::layout::Rect {
@@ -595,7 +596,7 @@ impl Changes {
         if area.height == 0 {
             return;
         }
-        let available = usize::from(area.height.saturating_sub(2));
+        let available = usize::from(area.height.saturating_sub(1));
         let summary = self.inline_lines();
         let shown = available.min(summary.len());
         let interval = self
@@ -610,14 +611,18 @@ impl Changes {
             .iter()
             .take(shown)
             .map(|line| {
-                ratatui::text::Line::raw(super::renderer::clipped(
-                    line,
-                    area.width.saturating_sub(2),
-                ))
+                ratatui::text::Line::raw(super::renderer::clipped(&format!(" {line}"), area.width))
             })
             .collect();
         frame.render_widget(
-            Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)),
+            Paragraph::new(lines).block(
+                Block::default()
+                    .borders(Borders::TOP)
+                    .border_style(
+                        ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray),
+                    )
+                    .title(format!(" {title} ")),
+            ),
             area,
         );
     }
